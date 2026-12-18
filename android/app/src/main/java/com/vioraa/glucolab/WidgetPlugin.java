@@ -1,5 +1,6 @@
 package com.vioraa.glucolab;
 
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -10,6 +11,7 @@ import com.vioraa.glucolab.widgets.QuickInsulinWidget;
 import com.vioraa.glucolab.widgets.WidgetDataStore;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import java.util.List;
 
 @CapacitorPlugin(name = "WidgetPlugin")
 public class WidgetPlugin extends Plugin {
@@ -26,6 +28,57 @@ public class WidgetPlugin extends Plugin {
             call.resolve();
         } catch (Exception e) {
             call.reject("Failed to update widget data: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void syncInsulinWidgetData(PluginCall call) {
+        try {
+            JSObject data = call.getData();
+            if (data != null) {
+                WidgetDataStore.saveInsulinTrackerData(getContext(), data);
+                QuickInsulinWidget.refreshAllWidgets(getContext());
+            }
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Failed to sync insulin widget data: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void getPendingInsulinConfirmations(PluginCall call) {
+        try {
+            String pendingStr = WidgetDataStore.getPendingWidgetConfirmations(getContext());
+            JSONArray array = new JSONArray(pendingStr);
+            JSObject ret = new JSObject();
+            ret.put("confirmations", array);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("Failed to fetch pending confirmations: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void clearPendingInsulinConfirmations(PluginCall call) {
+        try {
+            WidgetDataStore.clearPendingWidgetConfirmations(getContext());
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Failed to clear pending confirmations: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void acknowledgeInsulinConfirmations(PluginCall call) {
+        try {
+            JSArray ids = call.getArray("ids");
+            if (ids != null) {
+                List<String> idList = ids.toList();
+                WidgetDataStore.acknowledgeWidgetConfirmations(getContext(), idList);
+            }
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Failed to acknowledge confirmations: " + e.getMessage());
         }
     }
 
@@ -73,9 +126,9 @@ public class WidgetPlugin extends Plugin {
     @PluginMethod
     public void acknowledgePendingQuickInsulin(PluginCall call) {
         try {
-            com.getcapacitor.JSArray ids = call.getArray("ids");
+            JSArray ids = call.getArray("ids");
             if (ids != null) {
-                java.util.List<String> idList = ids.toList();
+                List<String> idList = ids.toList();
                 WidgetDataStore.acknowledgePendingInsulinItems(getContext(), idList);
             }
             call.resolve();

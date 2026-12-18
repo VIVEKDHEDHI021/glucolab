@@ -517,10 +517,10 @@ export function InsulinDoseWheel({
 
             <Button
               type="button"
-              variant="ghost"
+              variant="outline"
               onClick={handleCancel}
               disabled={disabled}
-              className="w-full h-9 rounded-xl text-xs text-muted-foreground hover:text-foreground active:scale-98 transition-all"
+              className="w-full h-10 rounded-xl text-xs font-semibold bg-muted/60 hover:bg-muted border border-border/70 text-muted-foreground hover:text-foreground active:scale-98 transition-all"
             >
               Cancel
             </Button>

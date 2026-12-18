@@ -49,9 +49,10 @@ export function QuietHoursModal({ open, onClose, quietHours, snooze, onSave }: P
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-xl hover:bg-muted text-muted-foreground transition-colors"
+            className="flex h-8 w-8 items-center justify-center rounded-full bg-muted/80 text-muted-foreground hover:bg-muted hover:text-foreground border border-border/60 transition-all hover:scale-105 active:scale-95 shadow-xs shrink-0"
+            aria-label="Close"
           >
-            <X className="h-5 w-5" />
+            <X className="h-4 w-4" />
           </button>
         </div>
 

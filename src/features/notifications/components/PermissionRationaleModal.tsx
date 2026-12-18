@@ -45,7 +45,7 @@ export function PermissionRationaleModal({ open, onConfirm, onCancel }: Props) {
           <Button
             variant="outline"
             onClick={onCancel}
-            className="w-full rounded-xl font-semibold text-muted-foreground"
+            className="w-full rounded-xl font-semibold bg-muted/60 hover:bg-muted border border-border/70 text-muted-foreground hover:text-foreground transition-colors"
           >
             Not Now
           </Button>

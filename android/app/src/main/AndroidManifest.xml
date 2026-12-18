@@ -55,8 +55,15 @@
         <!-- Quick Insulin Receiver -->
         <receiver
             android:name=".widgets.QuickInsulinReceiver"
-            android:exported="false">
+            android:exported="true">
             <intent-filter>
+                <action android:name="com.vioraa.glucolab.ACTION_TAKE_DOSE" />
+                <action android:name="com.vioraa.glucolab.ACTION_CONFIRM_DOSE" />
+                <action android:name="com.vioraa.glucolab.ACTION_CANCEL_DOSE" />
+                <action android:name="com.vioraa.glucolab.ACTION_EXTRA_DOSE" />
+                <action android:name="com.vioraa.glucolab.ACTION_CONFIRM_EXTRA_DOSE" />
+                <action android:name="com.vioraa.glucolab.ACTION_CANCEL_EXTRA_DOSE" />
+                <action android:name="com.vioraa.glucolab.ACTION_TIMEOUT_CONFIRMATION" />
                 <action android:name="com.vioraa.glucolab.ACTION_LOG_INSULIN" />
             </intent-filter>
         </receiver>

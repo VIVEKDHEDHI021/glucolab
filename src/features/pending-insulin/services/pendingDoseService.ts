@@ -495,6 +495,31 @@ export const pendingDoseService = {
         };
       }
 
+      // 5b. Sync regular slot completion status independently (non-blocking if unmigrated)
+      try {
+        const regularSlotKey =
+          slot.slotId === "morning"
+            ? "breakfast"
+            : slot.slotId === "evening"
+            ? "dinner"
+            : slot.slotId === "night"
+            ? "bedtime"
+            : slot.slotId;
+        if (
+          regularSlotKey === "breakfast" ||
+          regularSlotKey === "lunch" ||
+          regularSlotKey === "dinner" ||
+          regularSlotKey === "bedtime"
+        ) {
+          await insulinService.setSlotCompletionStatus({
+            entry_date: slot.date,
+            slot_key: regularSlotKey,
+            status: "taken",
+            schedule_id: saved.id,
+          });
+        }
+      } catch {}
+
       // 6. Clear window cache so immediate subsequent dose evaluations are fresh
       this.clearCache(userId);
 

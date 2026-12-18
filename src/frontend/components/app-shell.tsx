@@ -585,7 +585,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               type="button"
               variant="outline"
               onClick={() => setConfirmSignOutOpen(false)}
-              className="rounded-xl flex-1 sm:flex-initial cursor-pointer"
+              className="rounded-xl flex-1 sm:flex-initial cursor-pointer border border-border/70 bg-muted/60 hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
             >
               Cancel
             </Button>

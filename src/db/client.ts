@@ -186,6 +186,10 @@ class MobileQueryBuilder {
             await localDb.cacheInsulin(dataArray);
           } else if (this.tableName === "insulin_slots") {
             await localDb.cacheInsulinSlots(dataArray);
+          } else if (this.tableName === "insulin_slot_status") {
+            await localDb.cacheInsulinSlotStatuses(dataArray);
+          } else if (this.tableName === "insulin_extra_doses") {
+            await localDb.cacheExtraDoses(dataArray);
           } else if (this.tableName === "weight_entries") {
             await localDb.cacheWeight(dataArray);
           } else if (this.tableName === "profiles") {
@@ -258,6 +262,10 @@ class MobileQueryBuilder {
       data = await localDb.getInsulin(userId);
     } else if (this.tableName === "insulin_slots") {
       data = await localDb.getInsulinSlots(userId);
+    } else if (this.tableName === "insulin_slot_status") {
+      data = await localDb.getInsulinSlotStatuses(userId);
+    } else if (this.tableName === "insulin_extra_doses") {
+      data = await localDb.getExtraDoses(userId);
     } else if (this.tableName === "weight_entries") {
       data = await localDb.getWeight(userId);
     } else if (this.tableName === "profiles") {
@@ -538,6 +546,10 @@ class MobileInsertBuilder {
         await localDb.cacheGlucose([{ ...record, sync_status: "pending_sync" }]);
       } else if (this.tableName === "insulin_entries") {
         await localDb.cacheInsulin([{ ...record, sync_status: "pending_sync" }]);
+      } else if (this.tableName === "insulin_slot_status") {
+        await localDb.cacheInsulinSlotStatuses([{ ...record, sync_status: "pending_sync" }]);
+      } else if (this.tableName === "insulin_extra_doses") {
+        await localDb.cacheExtraDoses([{ ...record, sync_status: "pending_sync" }]);
       } else if (this.tableName === "weight_entries") {
         await localDb.cacheWeight([{ ...record, sync_status: "pending_sync" }]);
       } else if (this.tableName === "profiles") {
@@ -615,6 +627,8 @@ export const supabase = new Proxy({} as ReturnType<typeof createSupabaseClient>,
             "glucose_entries",
             "insulin_entries",
             "insulin_slots",
+            "insulin_slot_status",
+            "insulin_extra_doses",
             "weight_entries",
             "profiles",
             "smart_scan_readings",

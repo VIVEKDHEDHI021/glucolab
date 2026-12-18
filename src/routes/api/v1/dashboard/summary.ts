@@ -94,7 +94,7 @@ export const Route = createFileRoute("/api/v1/dashboard/summary")({
                       const sevenDaysAgoDate = subDaysLocal(todayKey, 7);
                       const sevenDaysAgoIso = `${sevenDaysAgoDate}T00:00:00.000Z`;
 
-                      const [glucoseRes, insulinRes, weightRes, profileRes] = await Promise.all([
+                      const [glucoseRes, insulinRes, extraDosesRes, weightRes, profileRes] = await Promise.all([
                         // Recent glucose (indexed on user_id, date_time DESC)
                         userClient
                           .from("glucose_entries")
@@ -112,6 +112,18 @@ export const Route = createFileRoute("/api/v1/dashboard/summary")({
                           .gte("entry_date", sevenDaysAgoDate)
                           .order("entry_date", { ascending: false })
                           .limit(10),
+
+                        // Recent taken extra doses (safe fallback if migration pending)
+                        userClient
+                          .from("insulin_extra_doses")
+                          .select("id, entry_date, units, status")
+                          .eq("user_id", userId)
+                          .eq("status", "taken")
+                          .gte("entry_date", sevenDaysAgoDate)
+                          .order("entry_date", { ascending: false })
+                          .limit(100)
+                          .then((res: any) => (res?.error ? { data: [] } : res))
+                          .catch(() => ({ data: [] })),
 
                         // Latest weight (single row)
                         userClient
@@ -169,9 +181,14 @@ export const Route = createFileRoute("/api/v1/dashboard/summary")({
                       };
 
                       const insulinRows = insulinRes.data || [];
+                      const takenExtraDoses = extraDosesRes?.data || [];
+                      const todayExtraUnits = takenExtraDoses
+                        .filter((d: any) => d.entry_date === todayKey)
+                        .reduce((acc: number, d: any) => acc + parseDose(d.units), 0);
+
                       const todayInsulinRow = insulinRows.find((i: any) => i.entry_date === todayKey) || null;
 
-                      let todayTotalInsulinUnits = 0;
+                      let todayTotalInsulinUnits = todayExtraUnits;
                       let morningUnits = 0;
                       let lunchUnits = 0;
                       let afternoonUnits = 0;
@@ -186,13 +203,24 @@ export const Route = createFileRoute("/api/v1/dashboard/summary")({
                         nightUnits = parseDose(todayInsulinRow.night);
                         todayTotalInsulinUnits =
                           Math.round(
-                            (morningUnits + lunchUnits + afternoonUnits + eveningUnits + nightUnits + Number.EPSILON) *
+                            (morningUnits +
+                              lunchUnits +
+                              afternoonUnits +
+                              eveningUnits +
+                              nightUnits +
+                              todayExtraUnits +
+                              Number.EPSILON) *
                               100,
                           ) / 100;
                       }
 
                       // Latest recorded insulin entry across all days
                       const latestInsulinRow = insulinRows[0] || null;
+                      const latestExtraUnits = latestInsulinRow
+                        ? takenExtraDoses
+                            .filter((d: any) => d.entry_date === latestInsulinRow.entry_date)
+                            .reduce((acc: number, d: any) => acc + parseDose(d.units), 0)
+                        : 0;
                       let lim = 0, lil = 0, lia = 0, lie = 0, lin = 0;
                       if (latestInsulinRow) {
                         lim = parseDose(latestInsulinRow.morning);
@@ -245,7 +273,7 @@ export const Route = createFileRoute("/api/v1/dashboard/summary")({
                               afternoon: lia,
                               evening: lie,
                               night: lin,
-                              totalUnits: lim + lil + lia + lie + lin,
+                              totalUnits: Math.round((lim + lil + lia + lie + lin + latestExtraUnits + Number.EPSILON) * 100) / 100,
                             }
                           : null,
                         tir,

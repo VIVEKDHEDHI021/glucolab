@@ -16,4 +16,21 @@
     <color name="glucose_normal">#16A34A</color>
     <color name="glucose_high">#EA580C</color>
     <color name="glucose_very_high">#DC2626</color>
+
+    <!-- Insulin Tracker Widget Theme -->
+    <color name="widget_taken_bg">#ECFDF5</color>
+    <color name="widget_taken_stroke">#A7F3D0</color>
+    <color name="widget_taken_text">#065F46</color>
+    <color name="widget_btn_take_bg">#0284C7</color>
+    <color name="widget_btn_confirm_bg">#10B981</color>
+    <color name="widget_btn_confirm_text">#FFFFFF</color>
+    <color name="widget_btn_cancel_bg">#F1F5F9</color>
+    <color name="widget_btn_cancel_text">#475569</color>
+    <color name="widget_btn_cancel_stroke">#CBD5E1</color>
+    <color name="widget_progress_completed">#10B981</color>
+    <color name="widget_progress_pending">#E2E8F0</color>
+    <color name="widget_card_confirming_bg">#EFF6FF</color>
+    <color name="widget_card_confirming_stroke">#93C5FD</color>
+    <color name="widget_units_badge_bg">#E0F2FE</color>
+    <color name="widget_units_badge_text">#0369A1</color>
 </resources>

@@ -44,6 +44,36 @@ export interface InsulinEntry {
   updated_at?: string;
 }
 
+export type RegularDoseSlotKey = "breakfast" | "lunch" | "dinner" | "bedtime";
+export type DoseCompletionStatus = "pending" | "taken";
+
+export interface InsulinSlotStatus {
+  id: string;
+  user_id: string;
+  entry_date: string;
+  slot_key: RegularDoseSlotKey;
+  status: DoseCompletionStatus;
+  taken_at: string | null;
+  schedule_id?: string | null;
+  sync_status?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface InsulinExtraDose {
+  id: string;
+  user_id: string;
+  entry_date: string;
+  dose_time: string;
+  units: number;
+  notes: string | null;
+  status: DoseCompletionStatus;
+  taken_at: string | null;
+  sync_status?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
 export interface WeightEntry {
   id: string;
   user_id: string;

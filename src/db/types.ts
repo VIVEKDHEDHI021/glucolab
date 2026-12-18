@@ -134,6 +134,89 @@ export type Database = {
           },
         ];
       };
+      insulin_slot_status: {
+        Row: {
+          created_at: string;
+          entry_date: string;
+          id: string;
+          schedule_id: string | null;
+          slot_key: "breakfast" | "lunch" | "dinner" | "bedtime";
+          status: "pending" | "taken";
+          taken_at: string | null;
+          updated_at: string;
+          user_id: string;
+        };
+        Insert: {
+          created_at?: string;
+          entry_date: string;
+          id?: string;
+          schedule_id?: string | null;
+          slot_key: "breakfast" | "lunch" | "dinner" | "bedtime";
+          status?: "pending" | "taken";
+          taken_at?: string | null;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          created_at?: string;
+          entry_date?: string;
+          id?: string;
+          schedule_id?: string | null;
+          slot_key?: "breakfast" | "lunch" | "dinner" | "bedtime";
+          status?: "pending" | "taken";
+          taken_at?: string | null;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "insulin_slot_status_schedule_id_fkey";
+            columns: ["schedule_id"];
+            isOneToOne: false;
+            referencedRelation: "insulin_entries";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      insulin_extra_doses: {
+        Row: {
+          created_at: string;
+          dose_time: string;
+          entry_date: string;
+          id: string;
+          notes: string | null;
+          status: "pending" | "taken";
+          taken_at: string | null;
+          units: number;
+          updated_at: string;
+          user_id: string;
+        };
+        Insert: {
+          created_at?: string;
+          dose_time: string;
+          entry_date: string;
+          id?: string;
+          notes?: string | null;
+          status?: "pending" | "taken";
+          taken_at?: string | null;
+          units: number;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          created_at?: string;
+          dose_time?: string;
+          entry_date?: string;
+          id?: string;
+          notes?: string | null;
+          status?: "pending" | "taken";
+          taken_at?: string | null;
+          units?: number;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [];
+      };
       profiles: {
         Row: {
           age: number | null;

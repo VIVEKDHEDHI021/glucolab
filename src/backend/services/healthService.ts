@@ -346,6 +346,60 @@ export const healthService = {
     return { data: res.data, error: null };
   },
 
+  async setInsulinSlotStatus(payload: {
+    entry_date: string;
+    slot_key: "breakfast" | "lunch" | "dinner" | "bedtime";
+    status: "pending" | "taken";
+    schedule_id?: string | null;
+  }) {
+    const { insulinService } = await import("@/features/insulin/services/insulinService");
+    const res = await insulinService.setSlotCompletionStatus(payload);
+    if (res.error) throw new Error(res.error);
+    this.invalidateServerCache("insulin").catch(() => {});
+    return { data: res.data, error: null };
+  },
+
+  async createExtraInsulinDose(payload: {
+    id?: string;
+    entry_date: string;
+    dose_time: string;
+    units: number;
+    notes?: string | null;
+  }) {
+    const { insulinService } = await import("@/features/insulin/services/insulinService");
+    const res = await insulinService.createExtraDose(payload);
+    if (res.error) throw new Error(res.error);
+    this.invalidateServerCache("insulin").catch(() => {});
+    return { data: res.data, error: null };
+  },
+
+  async updateExtraInsulinDose(
+    id: string,
+    payload: {
+      entry_date?: string;
+      dose_time?: string;
+      units?: number;
+      notes?: string | null;
+      status?: "pending" | "taken";
+      taken_at?: string | null;
+    },
+    existingSnapshot?: any
+  ) {
+    const { insulinService } = await import("@/features/insulin/services/insulinService");
+    const res = await insulinService.updateExtraDose(id, payload, existingSnapshot);
+    if (res.error) throw new Error(res.error);
+    this.invalidateServerCache("insulin").catch(() => {});
+    return { data: res.data, error: null };
+  },
+
+  async deleteExtraInsulinDose(id: string) {
+    const { insulinService } = await import("@/features/insulin/services/insulinService");
+    const res = await insulinService.deleteExtraDose(id);
+    if (res.error) throw new Error(res.error);
+    this.invalidateServerCache("insulin").catch(() => {});
+    return { data: res.data, error: null };
+  },
+
   async getFoodHistory() {
     let user: any = null;
     try {

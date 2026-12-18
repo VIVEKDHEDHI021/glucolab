@@ -2,7 +2,15 @@ import { createContext, useContext, useEffect, useState, useRef, type ReactNode 
 import { useAuth } from "@/frontend/lib/auth-context";
 import { authService } from "@/backend/services/authService";
 import { supabase, getLocalDbService } from "@/db/client";
-import type { GlucoseEntry, InsulinEntry, WeightEntry, FoodEntry } from "@/frontend/lib/types";
+import type {
+  GlucoseEntry,
+  InsulinEntry,
+  InsulinSlotStatus,
+  InsulinExtraDose,
+  WeightEntry,
+  FoodEntry,
+} from "@/frontend/lib/types";
+import { clearWebPendingTracking } from "@/features/insulin/services/insulinService";
 import { Capacitor } from "@capacitor/core";
 import { Activity } from "lucide-react";
 import { getLocalDateKey } from "@/frontend/lib/date-utils";
@@ -10,6 +18,8 @@ import { getLocalDateKey } from "@/frontend/lib/date-utils";
 interface HealthDataContextValue {
   glucose: GlucoseEntry[];
   insulin: InsulinEntry[];
+  insulinSlotStatuses: InsulinSlotStatus[];
+  extraInsulinDoses: InsulinExtraDose[];
   weight: WeightEntry[];
   food: FoodEntry[];
   profileName: string;
@@ -19,6 +29,8 @@ interface HealthDataContextValue {
   refreshData: (force?: boolean) => Promise<void>;
   setGlucose: React.Dispatch<React.SetStateAction<GlucoseEntry[]>>;
   setInsulin: React.Dispatch<React.SetStateAction<InsulinEntry[]>>;
+  setInsulinSlotStatuses: React.Dispatch<React.SetStateAction<InsulinSlotStatus[]>>;
+  setExtraInsulinDoses: React.Dispatch<React.SetStateAction<InsulinExtraDose[]>>;
   setWeight: React.Dispatch<React.SetStateAction<WeightEntry[]>>;
   setFood: React.Dispatch<React.SetStateAction<FoodEntry[]>>;
   setProfileName: React.Dispatch<React.SetStateAction<string>>;
@@ -28,11 +40,22 @@ interface HealthDataContextValue {
   optimisticAddOrUpdateInsulin: (entry: InsulinEntry) => void;
   rollbackOptimisticInsulin: (originalEntry: InsulinEntry | null, entryDate: string) => void;
   optimisticDeleteInsulin: (id: string) => void;
+  optimisticUpsertSlotStatus: (statusRow: InsulinSlotStatus) => void;
+  rollbackOptimisticSlotStatus: (
+    originalStatus: InsulinSlotStatus | null,
+    entryDate: string,
+    slotKey: InsulinSlotStatus["slot_key"]
+  ) => void;
+  optimisticAddOrUpdateExtraDose: (dose: InsulinExtraDose) => void;
+  rollbackOptimisticExtraDose: (originalDose: InsulinExtraDose | null, id: string) => void;
+  optimisticDeleteExtraDose: (id: string) => void;
 }
 
 interface LocalHealthCache {
   glucose: GlucoseEntry[];
   insulin: InsulinEntry[];
+  insulinSlotStatuses?: InsulinSlotStatus[];
+  extraInsulinDoses?: InsulinExtraDose[];
   weight: WeightEntry[];
   food: FoodEntry[];
   profileName: string;
@@ -61,6 +84,8 @@ export function HealthDataProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
   const [glucose, setGlucose] = useState<GlucoseEntry[]>([]);
   const [insulin, setInsulin] = useState<InsulinEntry[]>([]);
+  const [insulinSlotStatuses, setInsulinSlotStatuses] = useState<InsulinSlotStatus[]>([]);
+  const [extraInsulinDoses, setExtraInsulinDoses] = useState<InsulinExtraDose[]>([]);
   const [weight, setWeight] = useState<WeightEntry[]>([]);
   const [food, setFood] = useState<FoodEntry[]>([]);
   const [profileName, setProfileName] = useState<string>("");
@@ -89,6 +114,8 @@ export function HealthDataProvider({ children }: { children: ReactNode }) {
     if (lastSyncUserIdRef.current && lastSyncUserIdRef.current !== currentUserId) {
       setGlucose([]);
       setInsulin([]);
+      setInsulinSlotStatuses([]);
+      setExtraInsulinDoses([]);
       setWeight([]);
       setFood([]);
       setProfileName("");
@@ -102,9 +129,11 @@ export function HealthDataProvider({ children }: { children: ReactNode }) {
       if (isMobile) {
         try {
           const localDb = await getLocalDbService();
-          const [localG, localI, localW, localF, localP] = await Promise.all([
+          const [localG, localI, localSlotSt, localExtraDoses, localW, localF, localP] = await Promise.all([
             localDb.getGlucose(currentUserId),
             localDb.getInsulin(currentUserId),
+            localDb.getInsulinSlotStatuses(currentUserId),
+            localDb.getExtraDoses(currentUserId),
             localDb.getWeight(currentUserId),
             localDb.getFood(currentUserId),
             localDb.getProfile(currentUserId),
@@ -117,6 +146,14 @@ export function HealthDataProvider({ children }: { children: ReactNode }) {
             }
             if (localI && localI.length > 0) {
               setInsulin(localI as InsulinEntry[]);
+              hadLocalData = true;
+            }
+            if (localSlotSt && localSlotSt.length > 0) {
+              setInsulinSlotStatuses(localSlotSt as InsulinSlotStatus[]);
+              hadLocalData = true;
+            }
+            if (localExtraDoses && localExtraDoses.length > 0) {
+              setExtraInsulinDoses(localExtraDoses as InsulinExtraDose[]);
               hadLocalData = true;
             }
             if (localW && localW.length > 0) {
@@ -143,6 +180,14 @@ export function HealthDataProvider({ children }: { children: ReactNode }) {
             setInsulin(cached.insulin);
             hadLocalData = true;
           }
+          if (cached.insulinSlotStatuses?.length) {
+            setInsulinSlotStatuses(cached.insulinSlotStatuses);
+            hadLocalData = true;
+          }
+          if (cached.extraInsulinDoses?.length) {
+            setExtraInsulinDoses(cached.extraInsulinDoses);
+            hadLocalData = true;
+          }
           if (cached.weight?.length) {
             setWeight(cached.weight);
             hadLocalData = true;
@@ -164,7 +209,7 @@ export function HealthDataProvider({ children }: { children: ReactNode }) {
 
     const doFetch = async () => {
       try {
-        const [g, i, w, f, p] = await Promise.all([
+        const [g, i, slotSt, extraD, w, f, p] = await Promise.all([
           supabase
             .from("glucose_entries")
             .select("*")
@@ -177,6 +222,19 @@ export function HealthDataProvider({ children }: { children: ReactNode }) {
             .eq("user_id", currentUserId)
             .order("entry_date", { ascending: false })
             .limit(100),
+          supabase
+            .from("insulin_slot_status")
+            .select("*")
+            .eq("user_id", currentUserId)
+            .order("entry_date", { ascending: false })
+            .limit(200),
+          supabase
+            .from("insulin_extra_doses")
+            .select("*")
+            .eq("user_id", currentUserId)
+            .order("entry_date", { ascending: false })
+            .order("dose_time", { ascending: true })
+            .limit(200),
           supabase
             .from("weight_entries")
             .select("*")
@@ -199,6 +257,8 @@ export function HealthDataProvider({ children }: { children: ReactNode }) {
 
         const freshG = (g.data || []) as GlucoseEntry[];
         const freshI = (i.data || []) as InsulinEntry[];
+        const freshSlotSt = (!slotSt.error && slotSt.data ? slotSt.data : null) as InsulinSlotStatus[] | null;
+        const freshExtraD = (!extraD.error && extraD.data ? extraD.data : null) as InsulinExtraDose[] | null;
         const freshW = (w.data || []) as WeightEntry[];
         const freshF = (f.data || []) as FoodEntry[];
         const freshName = p.data?.name || "";
@@ -256,13 +316,85 @@ export function HealthDataProvider({ children }: { children: ReactNode }) {
         if (f.data) setFood(freshF);
         if (p.data?.name) setProfileName(freshName);
 
+        let mergedSlotStatuses: InsulinSlotStatus[] = [];
+        let mergedExtraDoses: InsulinExtraDose[] = [];
+
+        if (freshSlotSt) {
+          setInsulinSlotStatuses((prev) => {
+            const map = new Map<string, InsulinSlotStatus>();
+            for (const row of freshSlotSt) {
+              const key = `${row.entry_date?.split("T")[0]}_${row.slot_key}`;
+              map.set(key, row);
+            }
+            for (const localRow of prev) {
+              const datePart = localRow.entry_date?.split("T")[0];
+              const key = `${datePart}_${localRow.slot_key}`;
+              const mutTs = recentLocalMutationsRef.current.get(`slot:${key}`);
+              const isRecent = mutTs !== undefined && Date.now() - mutTs < 15000;
+              if (localRow.sync_status === "pending_sync" || isRecent) {
+                map.set(key, localRow);
+              }
+            }
+            mergedSlotStatuses = Array.from(map.values());
+            return mergedSlotStatuses;
+          });
+        } else {
+          setInsulinSlotStatuses((prev) => {
+            mergedSlotStatuses = prev;
+            return prev;
+          });
+        }
+
+        if (freshExtraD) {
+          let pendingDeleteIds = new Set<string>();
+          if (typeof window !== "undefined") {
+            try {
+              const rawPending = localStorage.getItem(`glucolab_insulin_tracking_pending_${currentUserId}`);
+              if (rawPending) {
+                const parsed = JSON.parse(rawPending);
+                if (Array.isArray(parsed?.deletedExtraDoseIds)) {
+                  pendingDeleteIds = new Set(parsed.deletedExtraDoseIds);
+                }
+              }
+            } catch {}
+          }
+
+          setExtraInsulinDoses((prev) => {
+            const map = new Map<string, InsulinExtraDose>();
+            for (const row of freshExtraD) {
+              if (!pendingDeleteIds.has(row.id)) {
+                map.set(row.id, row);
+              }
+            }
+            for (const localRow of prev) {
+              const mutTs = recentLocalMutationsRef.current.get(`extra:${localRow.id}`);
+              const isRecent = mutTs !== undefined && Date.now() - mutTs < 15000;
+              if ((localRow.sync_status === "pending_sync" || isRecent) && !pendingDeleteIds.has(localRow.id)) {
+                map.set(localRow.id, localRow);
+              }
+            }
+            mergedExtraDoses = Array.from(map.values()).sort((a, b) => {
+              const dateCmp = (b.entry_date || "").localeCompare(a.entry_date || "");
+              return dateCmp !== 0 ? dateCmp : (a.dose_time || "").localeCompare(b.dose_time || "");
+            });
+            return mergedExtraDoses;
+          });
+        } else {
+          setExtraInsulinDoses((prev) => {
+            mergedExtraDoses = prev;
+            return prev;
+          });
+        }
+
         setInitialized(true);
 
         // Update local web cache with the MERGED insulin, preserving local pending changes
-        if (g.data || i.data) {
+        if (g.data || i.data || freshSlotSt || freshExtraD) {
           setLocalHealthCache(currentUserId, {
             glucose: freshG,
             insulin: mergedInsulinList,
+            insulinSlotStatuses: mergedSlotStatuses,
+            extraInsulinDoses: mergedExtraDoses,
             weight: freshW,
             food: freshF,
             profileName: freshName,
@@ -277,6 +409,10 @@ export function HealthDataProvider({ children }: { children: ReactNode }) {
             await Promise.all([
               g.data && g.data.length > 0 ? localDb.cacheGlucose(g.data) : Promise.resolve(),
               mergedInsulinList.length > 0 ? localDb.cacheInsulin(mergedInsulinList) : Promise.resolve(),
+              mergedSlotStatuses.length > 0
+                ? localDb.cacheInsulinSlotStatuses(mergedSlotStatuses)
+                : Promise.resolve(),
+              mergedExtraDoses.length > 0 ? localDb.cacheExtraDoses(mergedExtraDoses) : Promise.resolve(),
               w.data && w.data.length > 0 ? localDb.cacheWeight(w.data) : Promise.resolve(),
               f.data && f.data.length > 0 ? localDb.cacheFood(f.data) : Promise.resolve(),
               p.data ? localDb.cacheProfile(currentUserId, p.data.name) : Promise.resolve(),
@@ -304,6 +440,8 @@ export function HealthDataProvider({ children }: { children: ReactNode }) {
       const prevUserId = lastSyncUserIdRef.current;
       setGlucose([]);
       setInsulin([]);
+      setInsulinSlotStatuses([]);
+      setExtraInsulinDoses([]);
       setWeight([]);
       setFood([]);
       setProfileName("");
@@ -316,6 +454,7 @@ export function HealthDataProvider({ children }: { children: ReactNode }) {
       if (prevUserId) {
         try {
           localStorage.removeItem(`glucolab_health_cache_${prevUserId}`);
+          clearWebPendingTracking(prevUserId);
         } catch {}
         if (Capacitor.isNativePlatform()) {
           getLocalDbService()
@@ -327,15 +466,30 @@ export function HealthDataProvider({ children }: { children: ReactNode }) {
     }
     refreshData(false);
 
+    // Flush any pending offline tracking updates on initial load or reconnect
+    const flushPendingTracking = () => {
+      import("@/features/insulin/services/insulinService")
+        .then(({ insulinService }) => insulinService.syncPendingTrackingData(user.id))
+        .then((count) => {
+          if (count > 0) refreshData(true);
+        })
+        .catch(() => {});
+    };
+    if (typeof navigator === "undefined" || navigator.onLine) {
+      flushPendingTracking();
+    }
+
     const handleUpdate = (e?: any) => {
       const detail = e?.detail;
       // Skip redundant full database refetch for locally initiated insulin updates
-      if (detail?.entity === "insulin") {
+      if (detail?.entity === "insulin" || detail?.entity === "insulin_tracking") {
         const idTimestamp = detail.id ? recentLocalMutationsRef.current.get(detail.id) : undefined;
         const dateTimestamp = detail.date ? recentLocalMutationsRef.current.get(detail.date) : undefined;
+        const extraTimestamp = detail.id ? recentLocalMutationsRef.current.get(`extra:${detail.id}`) : undefined;
         const isRecentLocal =
           (idTimestamp !== undefined && Date.now() - idTimestamp < 15000) ||
-          (dateTimestamp !== undefined && Date.now() - dateTimestamp < 15000);
+          (dateTimestamp !== undefined && Date.now() - dateTimestamp < 15000) ||
+          (extraTimestamp !== undefined && Date.now() - extraTimestamp < 15000);
 
         if (isRecentLocal) {
           console.log("[HEALTH_DATA_CONTEXT] Skipping self-echo refresh for recent local insulin update");
@@ -412,11 +566,68 @@ export function HealthDataProvider({ children }: { children: ReactNode }) {
           refreshData(true);
         },
       )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "insulin_slot_status", filter: `user_id=eq.${user.id}` },
+        (payload: any) => {
+          const newRow = payload.new as InsulinSlotStatus | undefined;
+          const datePart = newRow?.entry_date?.split("T")[0];
+          const slotKey = datePart && newRow?.slot_key ? `${datePart}_${newRow.slot_key}` : null;
+          const mutTs = slotKey ? recentLocalMutationsRef.current.get(`slot:${slotKey}`) : undefined;
+          if (mutTs !== undefined && Date.now() - mutTs < 15000) {
+            return;
+          }
+          if (newRow && (payload.eventType === "INSERT" || payload.eventType === "UPDATE")) {
+            setInsulinSlotStatuses((prev) => {
+              const idx = prev.findIndex(
+                (s) => s.entry_date?.split("T")[0] === datePart && s.slot_key === newRow.slot_key
+              );
+              if (idx >= 0) {
+                const next = [...prev];
+                next[idx] = { ...next[idx], ...newRow };
+                return next;
+              }
+              return [newRow, ...prev];
+            });
+            return;
+          }
+          refreshData(true);
+        },
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "insulin_extra_doses", filter: `user_id=eq.${user.id}` },
+        (payload: any) => {
+          const newRow = payload.new as InsulinExtraDose | undefined;
+          const rowId = newRow?.id || payload.old?.id;
+          const mutTs = rowId ? recentLocalMutationsRef.current.get(`extra:${rowId}`) : undefined;
+          if (mutTs !== undefined && Date.now() - mutTs < 15000) {
+            return;
+          }
+          if (payload.eventType === "DELETE" && rowId) {
+            setExtraInsulinDoses((prev) => prev.filter((d) => d.id !== rowId));
+            return;
+          }
+          if (newRow && (payload.eventType === "INSERT" || payload.eventType === "UPDATE")) {
+            setExtraInsulinDoses((prev) => {
+              const filtered = prev.filter((d) => d.id !== newRow.id);
+              return [newRow, ...filtered].sort((a, b) => {
+                const dateCmp = (b.entry_date || "").localeCompare(a.entry_date || "");
+                return dateCmp !== 0 ? dateCmp : (a.dose_time || "").localeCompare(b.dose_time || "");
+              });
+            });
+            return;
+          }
+          refreshData(true);
+        },
+      )
       .subscribe();
 
     window.addEventListener("health-data-updated", handleUpdate);
+    window.addEventListener("online", flushPendingTracking);
     return () => {
       window.removeEventListener("health-data-updated", handleUpdate);
+      window.removeEventListener("online", flushPendingTracking);
       supabase.removeChannel(channel);
     };
   }, [user?.id]);
@@ -548,6 +759,108 @@ export function HealthDataProvider({ children }: { children: ReactNode }) {
     setInsulin((prev) => prev.filter((i) => i.id !== id));
   };
 
+  const syncWebTrackingCache = (
+    nextSlotStatuses?: InsulinSlotStatus[],
+    nextExtraDoses?: InsulinExtraDose[]
+  ) => {
+    if (!user?.id) return;
+    try {
+      const cached = getLocalHealthCache(user.id) || {
+        glucose,
+        insulin,
+        insulinSlotStatuses,
+        extraInsulinDoses,
+        weight,
+        food,
+        profileName,
+        cachedAt: new Date().toISOString(),
+      };
+      if (nextSlotStatuses) cached.insulinSlotStatuses = nextSlotStatuses;
+      if (nextExtraDoses) cached.extraInsulinDoses = nextExtraDoses;
+      cached.cachedAt = new Date().toISOString();
+      setLocalHealthCache(user.id, cached);
+    } catch {}
+  };
+
+  const optimisticUpsertSlotStatus = (statusRow: InsulinSlotStatus) => {
+    const dateOnly = statusRow.entry_date?.split("T")[0];
+    const mutKey = `slot:${dateOnly}_${statusRow.slot_key}`;
+    recentLocalMutationsRef.current.set(mutKey, Date.now());
+    if (dateOnly) recentLocalMutationsRef.current.set(dateOnly, Date.now());
+    if (statusRow.id) recentLocalMutationsRef.current.set(statusRow.id, Date.now());
+
+    setInsulinSlotStatuses((prev) => {
+      const idx = prev.findIndex(
+        (s) => s.entry_date?.split("T")[0] === dateOnly && s.slot_key === statusRow.slot_key
+      );
+      let next: InsulinSlotStatus[];
+      if (idx >= 0) {
+        next = [...prev];
+        next[idx] = { ...next[idx], ...statusRow };
+      } else {
+        next = [statusRow, ...prev];
+      }
+      syncWebTrackingCache(next, undefined);
+      return next;
+    });
+  };
+
+  const rollbackOptimisticSlotStatus = (
+    originalStatus: InsulinSlotStatus | null,
+    entryDate: string,
+    slotKey: InsulinSlotStatus["slot_key"]
+  ) => {
+    const dateOnly = entryDate?.split("T")[0];
+    recentLocalMutationsRef.current.delete(`slot:${dateOnly}_${slotKey}`);
+    setInsulinSlotStatuses((prev) => {
+      const next = originalStatus
+        ? prev.map((s) =>
+            s.entry_date?.split("T")[0] === dateOnly && s.slot_key === slotKey ? originalStatus : s
+          )
+        : prev.filter((s) => !(s.entry_date?.split("T")[0] === dateOnly && s.slot_key === slotKey));
+      syncWebTrackingCache(next, undefined);
+      return next;
+    });
+  };
+
+  const optimisticAddOrUpdateExtraDose = (dose: InsulinExtraDose) => {
+    if (dose.id) {
+      recentLocalMutationsRef.current.set(`extra:${dose.id}`, Date.now());
+      recentLocalMutationsRef.current.set(dose.id, Date.now());
+    }
+    setExtraInsulinDoses((prev) => {
+      const filtered = prev.filter((d) => d.id !== dose.id);
+      const next = [dose, ...filtered].sort((a, b) => {
+        const dateCmp = (b.entry_date || "").localeCompare(a.entry_date || "");
+        return dateCmp !== 0 ? dateCmp : (a.dose_time || "").localeCompare(b.dose_time || "");
+      });
+      syncWebTrackingCache(undefined, next);
+      return next;
+    });
+  };
+
+  const rollbackOptimisticExtraDose = (originalDose: InsulinExtraDose | null, id: string) => {
+    recentLocalMutationsRef.current.delete(`extra:${id}`);
+    setExtraInsulinDoses((prev) => {
+      const next = originalDose
+        ? prev.some((d) => d.id === id)
+          ? prev.map((d) => (d.id === id ? originalDose : d))
+          : [originalDose, ...prev]
+        : prev.filter((d) => d.id !== id);
+      syncWebTrackingCache(undefined, next);
+      return next;
+    });
+  };
+
+  const optimisticDeleteExtraDose = (id: string) => {
+    recentLocalMutationsRef.current.set(`extra:${id}`, Date.now());
+    setExtraInsulinDoses((prev) => {
+      const next = prev.filter((d) => d.id !== id);
+      syncWebTrackingCache(undefined, next);
+      return next;
+    });
+  };
+
   // Only block full screen on first load if we have NEITHER local cache nor network data yet
   if (isMobile && !initialized && loading && glucose.length === 0 && insulin.length === 0) {
     return (
@@ -562,6 +875,8 @@ export function HealthDataProvider({ children }: { children: ReactNode }) {
       value={{
         glucose,
         insulin,
+        insulinSlotStatuses,
+        extraInsulinDoses,
         weight,
         food,
         profileName,
@@ -571,6 +886,8 @@ export function HealthDataProvider({ children }: { children: ReactNode }) {
         refreshData,
         setGlucose,
         setInsulin,
+        setInsulinSlotStatuses,
+        setExtraInsulinDoses,
         setWeight,
         setFood,
         setProfileName,
@@ -580,6 +897,11 @@ export function HealthDataProvider({ children }: { children: ReactNode }) {
         optimisticAddOrUpdateInsulin,
         rollbackOptimisticInsulin,
         optimisticDeleteInsulin,
+        optimisticUpsertSlotStatus,
+        rollbackOptimisticSlotStatus,
+        optimisticAddOrUpdateExtraDose,
+        rollbackOptimisticExtraDose,
+        optimisticDeleteExtraDose,
       }}
     >
       {children}

@@ -94,6 +94,84 @@ export interface InsulinServiceResult<T> {
   error: string | null;
 }
 
+export type RegularDoseSlotKey = "breakfast" | "lunch" | "dinner" | "bedtime";
+
+export type DoseCompletionStatus = "pending" | "taken";
+
+export interface RegularDoseSlotDefinition {
+  slotKey: RegularDoseSlotKey;
+  label: "Breakfast" | "Lunch" | "Dinner" | "Bedtime";
+  dbColumn: "morning" | "lunch" | "evening" | "night";
+  defaultTime: string;
+}
+
+export const REGULAR_DOSE_SLOTS: RegularDoseSlotDefinition[] = [
+  { slotKey: "breakfast", label: "Breakfast", dbColumn: "morning", defaultTime: "08:00" },
+  { slotKey: "lunch", label: "Lunch", dbColumn: "lunch", defaultTime: "13:00" },
+  { slotKey: "dinner", label: "Dinner", dbColumn: "evening", defaultTime: "20:00" },
+  { slotKey: "bedtime", label: "Bedtime", dbColumn: "night", defaultTime: "22:00" },
+];
+
+/**
+ * Exact representation of PostgreSQL public.insulin_slot_status record
+ */
+export interface InsulinSlotStatusRecord {
+  id: string;
+  user_id: string;
+  entry_date: string; // YYYY-MM-DD
+  slot_key: RegularDoseSlotKey;
+  status: DoseCompletionStatus;
+  taken_at: string | null;
+  schedule_id?: string | null;
+  created_at?: string;
+  updated_at?: string;
+  sync_status?: string;
+}
+
+export interface UpsertSlotStatusInput {
+  entry_date: string;
+  slot_key: RegularDoseSlotKey;
+  status: DoseCompletionStatus;
+  taken_at?: string | null;
+  schedule_id?: string | null;
+}
+
+/**
+ * Exact representation of PostgreSQL public.insulin_extra_doses record
+ */
+export interface InsulinExtraDoseRecord {
+  id: string;
+  user_id: string;
+  entry_date: string; // YYYY-MM-DD
+  dose_time: string; // HH:mm
+  units: number; // > 0 && <= 200
+  notes: string | null;
+  status: DoseCompletionStatus;
+  taken_at: string | null;
+  created_at?: string;
+  updated_at?: string;
+  sync_status?: string;
+}
+
+export interface CreateExtraDoseInput {
+  id?: string;
+  entry_date: string;
+  dose_time: string;
+  units: number;
+  notes?: string | null;
+  status?: DoseCompletionStatus;
+  taken_at?: string | null;
+}
+
+export interface UpdateExtraDoseInput {
+  entry_date?: string;
+  dose_time?: string;
+  units?: number;
+  notes?: string | null;
+  status?: DoseCompletionStatus;
+  taken_at?: string | null;
+}
+
 /**
  * Dose validation result
  */

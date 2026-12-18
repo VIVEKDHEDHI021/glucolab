@@ -22,9 +22,17 @@ import {
   glucoseStatus,
   type GlucoseEntry,
   type InsulinEntry,
+  type InsulinExtraDose,
   type WeightEntry,
   type FoodEntry,
 } from "@/frontend/lib/types";
+import {
+  insulinService,
+  computeDailyInsulinSummary,
+  formatTime12h,
+  ExtraDoseSheet,
+  type ExtraDoseFormValues,
+} from "@/features/insulin";
 import { cn } from "@/frontend/lib/utils";
 import { Tabs, TabsList, TabsTrigger } from "@/frontend/components/ui/tabs";
 import { CoolDateRangePicker } from "@/frontend/components/CoolDateRangePicker";
@@ -37,7 +45,22 @@ export const Route = createFileRoute("/_authenticated/history")({
 function HistoryPage() {
   const { user } = useAuth();
   const todayStr = format(new Date(), "yyyy-MM-dd");
-  const { glucose, insulin, weight, food, refreshData, optimisticDeleteGlucose, optimisticDeleteInsulin } = useHealthData();
+  const {
+    glucose,
+    insulin,
+    insulinSlotStatuses,
+    extraInsulinDoses,
+    weight,
+    food,
+    refreshData,
+    optimisticDeleteGlucose,
+    optimisticDeleteInsulin,
+    optimisticAddOrUpdateExtraDose,
+    rollbackOptimisticExtraDose,
+    optimisticDeleteExtraDose,
+  } = useHealthData();
+  const [editingExtraDose, setEditingExtraDose] = useState<InsulinExtraDose | null>(null);
+  const [extraSheetOpen, setExtraSheetOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<"glucose" | "insulin" | "weight" | "food">("glucose");
   const [search, setSearch] = useState("");
   const [from, setFrom] = useState("");
@@ -78,7 +101,7 @@ function HistoryPage() {
   useEffect(() => {
     load();
     const handleUpdate = (e?: any) => {
-      if (e?.detail?.entity === "insulin") {
+      if (e?.detail?.entity === "insulin" || e?.detail?.entity === "insulin_tracking") {
         console.log("[HISTORY] Targeted insulin update detected, avoiding full refresh");
         return;
       }
@@ -122,24 +145,66 @@ function HistoryPage() {
     );
   });
 
-  const filteredInsulin = useMemo(() => {
-    let result = insulinEntries;
+  interface InsulinHistoryDayItem {
+    date: string;
+    entry: InsulinEntry | null;
+    extraDoses: InsulinExtraDose[];
+  }
+
+  const filteredInsulin = useMemo<InsulinHistoryDayItem[]>(() => {
+    const byDate = new Map<string, InsulinHistoryDayItem>();
+
+    for (const ins of insulinEntries) {
+      const dateKey = ins.entry_date?.split("T")[0];
+      if (!dateKey) continue;
+      byDate.set(dateKey, {
+        date: dateKey,
+        entry: ins,
+        extraDoses: [],
+      });
+    }
+
+    for (const extra of extraInsulinDoses) {
+      const dateKey = extra.entry_date?.split("T")[0];
+      if (!dateKey) continue;
+      const existing = byDate.get(dateKey);
+      if (existing) {
+        existing.extraDoses.push(extra);
+      } else {
+        byDate.set(dateKey, {
+          date: dateKey,
+          entry: null,
+          extraDoses: [extra],
+        });
+      }
+    }
+
+    let result = Array.from(byDate.values())
+      .map((item) => ({
+        ...item,
+        extraDoses: [...item.extraDoses].sort((a, b) =>
+          (a.dose_time || "").localeCompare(b.dose_time || "")
+        ),
+      }))
+      .sort((a, b) => b.date.localeCompare(a.date));
+
     if (from) {
-      result = result.filter((i) => i.entry_date >= from);
+      result = result.filter((item) => item.date >= from);
     }
     if (to) {
-      result = result.filter((i) => i.entry_date <= to);
+      result = result.filter((item) => item.date <= to);
     }
     if (search) {
       const s = search.toLowerCase();
       result = result.filter(
-        (i) =>
-          (i.notes ?? "").toLowerCase().includes(s) ||
-          i.entry_date.includes(s)
+        (item) =>
+          item.date.includes(s) ||
+          (item.entry?.notes ?? "").toLowerCase().includes(s) ||
+          item.extraDoses.some((ed) => (ed.notes ?? "").toLowerCase().includes(s))
       );
     }
     return result;
-  }, [insulinEntries, from, to, search]);
+  }, [insulinEntries, extraInsulinDoses, from, to, search]);
 
   const filteredWeight = useMemo(() => {
     let result = weightEntries;
@@ -233,6 +298,62 @@ function HistoryPage() {
       toast.error(getUserFriendlyError(error, "insulin"));
       load(); // Roll back / reconcile on error
     }
+  };
+
+  const handleSaveExtraDoseHistory = async (
+    values: ExtraDoseFormValues,
+    editingId?: string
+  ): Promise<boolean> => {
+    if (!editingId) return false;
+    const existing = extraInsulinDoses.find((d) => d.id === editingId) || null;
+    if (existing) {
+      optimisticAddOrUpdateExtraDose({
+        ...existing,
+        ...values,
+        sync_status: "pending_sync",
+      });
+    }
+    const res = await insulinService.updateExtraDose(editingId, values, existing || undefined);
+    if (res.error || !res.data) {
+      rollbackOptimisticExtraDose(existing, editingId);
+      toast.error(res.error || "Failed to update extra insulin dose.");
+      return false;
+    }
+    optimisticAddOrUpdateExtraDose(res.data);
+    toast.success("Extra insulin dose updated");
+    return true;
+  };
+
+  const handleToggleExtraStatusHistory = async (dose: InsulinExtraDose) => {
+    const nextStatus = dose.status === "taken" ? "pending" : "taken";
+    const snapshot = { ...dose };
+    optimisticAddOrUpdateExtraDose({
+      ...dose,
+      status: nextStatus,
+      taken_at: nextStatus === "taken" ? new Date().toISOString() : null,
+      sync_status: "pending_sync",
+    });
+    const res = await insulinService.setExtraDoseCompletionStatus(dose.id, nextStatus, snapshot);
+    if (res.error || !res.data) {
+      rollbackOptimisticExtraDose(snapshot, dose.id);
+      toast.error(res.error || "Failed to update extra dose status.");
+      return;
+    }
+    optimisticAddOrUpdateExtraDose(res.data);
+    toast.success(nextStatus === "taken" ? "Extra dose marked as taken" : "Extra dose restored to pending");
+  };
+
+  const handleDeleteExtraDoseHistory = async (dose: InsulinExtraDose) => {
+    if (!confirm(`Delete ${dose.units} unit extra dose at ${formatTime12h(dose.dose_time)}?`)) return;
+    const snapshot = { ...dose };
+    optimisticDeleteExtraDose(dose.id);
+    const res = await insulinService.deleteExtraDose(dose.id);
+    if (res.error) {
+      rollbackOptimisticExtraDose(snapshot, dose.id);
+      toast.error(res.error || "Failed to delete extra dose.");
+      return;
+    }
+    toast.success("Extra dose deleted");
   };
 
   const handleDeleteFood = async (id: string) => {
@@ -334,10 +455,11 @@ function HistoryPage() {
             <button
               type="button"
               onClick={() => setSearch("")}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors p-1 rounded-full hover:bg-muted"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 flex h-5 w-5 items-center justify-center rounded-full bg-muted text-muted-foreground hover:text-foreground hover:bg-muted-foreground/20 border border-border/50 transition-all shadow-xs active:scale-90"
               title="Clear search"
+              aria-label="Clear search"
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="h-3 w-3" />
             </button>
           )}
         </div>
@@ -602,93 +724,179 @@ function HistoryPage() {
               </ul>
             ) : activeTab === "insulin" ? (
               <ul className="divide-y divide-border">
-                {(paginated as InsulinEntry[]).map((ins) => {
-                  const m = Number(ins.morning) || 0;
-                  const l = Number(ins.lunch) || 0;
-                  const a = Number(ins.afternoon) || 0;
-                  const e = Number(ins.evening) || 0;
-                  const n = Number(ins.night) || 0;
-                  const total = m + l + a + e + n;
+                {(paginated as InsulinHistoryDayItem[]).map((dayItem) => {
+                  const ins = dayItem.entry;
+                  const m = Number(ins?.morning) || 0;
+                  const l = Number(ins?.lunch) || 0;
+                  const a = Number(ins?.afternoon) || 0;
+                  const e = Number(ins?.evening) || 0;
+                  const n = Number(ins?.night) || 0;
+                  const daySummary = computeDailyInsulinSummary({
+                    entryDate: dayItem.date,
+                    insulinEntries: ins ? [ins] : [],
+                    slotStatuses: insulinSlotStatuses,
+                    extraDoses: dayItem.extraDoses,
+                  });
+                  const total = daySummary.totalAdministeredUnits;
 
                   return (
-                    <li key={ins.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-5 hover:bg-muted/30 transition-all duration-200">
-                      <div className="flex items-center gap-4 flex-1 min-w-0">
-                        <div className="flex h-14 w-14 shrink-0 flex-col items-center justify-center rounded-2xl font-display font-bold shadow-sm border border-primary/20 bg-primary/10 text-primary transition-transform duration-200 hover:scale-105">
-                          <div className="text-base leading-none">{total}</div>
-                          <div className="text-[10px] font-semibold opacity-80 mt-0.5">units</div>
-                        </div>
-
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex items-center gap-2">
-                            <span className="text-sm font-bold text-foreground">
-                              Daily Insulin Schedule
-                            </span>
-                            <Badge variant="outline" className="text-[10px] font-bold text-primary border-primary/30 bg-primary/5">
-                              {a > 0 ? `${m}-${l}-${a}-${e}-${n}` : `${m}-${l}-${e}-${n}`}
-                            </Badge>
+                    <li key={ins?.id || dayItem.date} className="flex flex-col gap-3 p-5 hover:bg-muted/30 transition-all duration-200">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                        <div className="flex items-center gap-4 flex-1 min-w-0">
+                          <div className="flex h-14 w-14 shrink-0 flex-col items-center justify-center rounded-2xl font-display font-bold shadow-sm border border-primary/20 bg-primary/10 text-primary transition-transform duration-200 hover:scale-105">
+                            <div className="text-base leading-none">{total}</div>
+                            <div className="text-[10px] font-semibold opacity-80 mt-0.5">units</div>
                           </div>
 
-                          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                            <Clock className="h-3.5 w-3.5" />
-                            <span>{format(new Date(ins.entry_date + "T12:00:00"), "EEEE, MMM d, yyyy")}</span>
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                            <span className="px-2 py-0.5 rounded-md bg-muted text-[11px] font-medium text-foreground">
-                              M: <strong className="text-primary">{m}u</strong>
-                            </span>
-                            <span className="px-2 py-0.5 rounded-md bg-muted text-[11px] font-medium text-foreground">
-                              L: <strong className="text-primary">{l}u</strong>
-                            </span>
-                            {a > 0 && (
-                              <span className="px-2 py-0.5 rounded-md bg-muted text-[11px] font-medium text-foreground">
-                                A: <strong className="text-primary">{a}u</strong>
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-sm font-bold text-foreground">
+                                Daily Insulin Schedule
                               </span>
-                            )}
-                            <span className="px-2 py-0.5 rounded-md bg-muted text-[11px] font-medium text-foreground">
-                              E: <strong className="text-primary">{e}u</strong>
-                            </span>
-                            <span className="px-2 py-0.5 rounded-md bg-muted text-[11px] font-medium text-foreground">
-                              N: <strong className="text-primary">{n}u</strong>
-                            </span>
-                          </div>
-
-                          {ins.notes && (
-                            <div className="flex items-start gap-2 text-xs text-muted-foreground mt-1">
-                              <MessageSquare className="h-3.5 w-3.5 shrink-0 mt-0.5 text-muted-foreground/80" />
-                              <p className="italic font-normal text-muted-foreground leading-relaxed break-words line-clamp-2">
-                                &ldquo;{ins.notes}&rdquo;
-                              </p>
+                              {ins && (
+                                <Badge variant="outline" className="text-[10px] font-bold text-primary border-primary/30 bg-primary/5">
+                                  {a > 0 ? `${m}-${l}-${a}-${e}-${n}` : `${m}-${l}-${e}-${n}`}
+                                </Badge>
+                              )}
+                              {dayItem.extraDoses.length > 0 && (
+                                <Badge variant="secondary" className="text-[10px] font-semibold">
+                                  {dayItem.extraDoses.length} extra
+                                </Badge>
+                              )}
                             </div>
-                          )}
+
+                            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                              <Clock className="h-3.5 w-3.5" />
+                              <span>{format(new Date(dayItem.date + "T12:00:00"), "EEEE, MMM d, yyyy")}</span>
+                            </div>
+
+                            {ins && (
+                              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                                <span className="px-2 py-0.5 rounded-md bg-muted text-[11px] font-medium text-foreground">
+                                  M: <strong className="text-primary">{m}u</strong>
+                                </span>
+                                <span className="px-2 py-0.5 rounded-md bg-muted text-[11px] font-medium text-foreground">
+                                  L: <strong className="text-primary">{l}u</strong>
+                                </span>
+                                {a > 0 && (
+                                  <span className="px-2 py-0.5 rounded-md bg-muted text-[11px] font-medium text-foreground">
+                                    A: <strong className="text-primary">{a}u</strong>
+                                  </span>
+                                )}
+                                <span className="px-2 py-0.5 rounded-md bg-muted text-[11px] font-medium text-foreground">
+                                  E: <strong className="text-primary">{e}u</strong>
+                                </span>
+                                <span className="px-2 py-0.5 rounded-md bg-muted text-[11px] font-medium text-foreground">
+                                  N: <strong className="text-primary">{n}u</strong>
+                                </span>
+                              </div>
+                            )}
+
+                            {ins?.notes && (
+                              <div className="flex items-start gap-2 text-xs text-muted-foreground mt-1">
+                                <MessageSquare className="h-3.5 w-3.5 shrink-0 mt-0.5 text-muted-foreground/80" />
+                                <p className="italic font-normal text-muted-foreground leading-relaxed break-words line-clamp-2">
+                                  &ldquo;{ins.notes}&rdquo;
+                                </p>
+                              </div>
+                            )}
+                          </div>
                         </div>
+
+                        {ins && (
+                          <div className="flex gap-2 self-end sm:self-center">
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => {
+                                setEditingInsulinDate(ins.entry_date);
+                                setEditingInsulinId(ins.id);
+                                setInsulinOpen(true);
+                              }}
+                              aria-label="Edit insulin"
+                              title="Edit dose"
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => handleDeleteInsulin(ins.id)}
+                              aria-label="Delete insulin"
+                              title="Delete entry"
+                              className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          </div>
+                        )}
                       </div>
 
-                      <div className="flex gap-2 self-end sm:self-center">
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => {
-                            setEditingInsulinDate(ins.entry_date);
-                            setEditingInsulinId(ins.id);
-                            setInsulinOpen(true);
-                          }}
-                          aria-label="Edit insulin"
-                          title="Edit dose"
-                        >
-                          <Pencil className="h-4 w-4" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => handleDeleteInsulin(ins.id)}
-                          aria-label="Delete insulin"
-                          title="Delete entry"
-                          className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </div>
+                      {dayItem.extraDoses.length > 0 && (
+                        <div className="sm:pl-[4.5rem] space-y-1.5">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                            Extra Doses
+                          </div>
+                          {dayItem.extraDoses.map((ed) => (
+                            <div
+                              key={ed.id}
+                              className={cn(
+                                "flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs",
+                                ed.status === "taken"
+                                  ? "border-emerald-500/30 bg-emerald-500/10"
+                                  : "border-border/70 bg-muted/30"
+                              )}
+                            >
+                              <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                                <Syringe className="h-3.5 w-3.5 text-primary shrink-0" />
+                                <span className="font-bold text-foreground">{ed.units} units</span>
+                                <span className="text-muted-foreground">· {formatTime12h(ed.dose_time)}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleExtraStatusHistory(ed)}
+                                  className={cn(
+                                    "rounded-full px-2 py-0.5 text-[10px] font-bold transition-colors",
+                                    ed.status === "taken"
+                                      ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-300"
+                                      : "bg-amber-500/15 text-amber-700 dark:text-amber-300 hover:bg-amber-500/25"
+                                  )}
+                                  title="Toggle taken status"
+                                >
+                                  {ed.status === "taken" ? "Taken" : "Pending"}
+                                </button>
+                                {ed.notes && (
+                                  <span className="italic text-muted-foreground truncate max-w-[200px]">
+                                    &ldquo;{ed.notes}&rdquo;
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-7 w-7"
+                                  onClick={() => {
+                                    setEditingExtraDose(ed);
+                                    setExtraSheetOpen(true);
+                                  }}
+                                  aria-label="Edit extra insulin dose"
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-7 w-7 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                                  onClick={() => handleDeleteExtraDoseHistory(ed)}
+                                  aria-label="Delete extra insulin dose"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </Button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </li>
                   );
                 })}
@@ -849,6 +1057,16 @@ function HistoryPage() {
         }}
         entry={editingFood}
         onSaved={load}
+      />
+
+      <ExtraDoseSheet
+        open={extraSheetOpen}
+        onOpenChange={(o) => {
+          setExtraSheetOpen(o);
+          if (!o) setEditingExtraDose(null);
+        }}
+        editingDose={editingExtraDose}
+        onSave={handleSaveExtraDoseHistory}
       />
     </div>
   );

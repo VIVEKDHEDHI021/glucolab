@@ -75,9 +75,12 @@ const SheetContent = React.forwardRef<
       >
         <SheetPrimitive.Close
           className={cn(
-            "absolute right-4 rounded-full p-1.5 opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-secondary border border-border/60 hover:bg-muted",
-            isMobile ? "top-[calc(max(env(safe-area-inset-top,0px),48px)+14px)]" : "top-4"
+            "absolute right-3.5 z-20 flex h-8 w-8 items-center justify-center rounded-full bg-muted/80 text-muted-foreground hover:bg-muted hover:text-foreground border border-border/60 transition-all hover:scale-105 active:scale-95 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none shadow-xs",
+            isMobile && side !== "bottom"
+              ? "top-[calc(max(env(safe-area-inset-top,0px),48px)+14px)]"
+              : "top-3.5"
           )}
+          aria-label="Close"
         >
           <X className="h-4 w-4" />
           <span className="sr-only">Close</span>

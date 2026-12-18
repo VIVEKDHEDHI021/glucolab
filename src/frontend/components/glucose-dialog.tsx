@@ -442,7 +442,13 @@ export function GlucoseDialog({ open, onOpenChange, entry, onSaved }: Props) {
           </div>
 
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => onOpenChange(false)}
+              disabled={saving}
+              className="rounded-xl border border-border/70 bg-muted/60 hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
+            >
               Cancel
             </Button>
             <Button type="submit" disabled={saving}>

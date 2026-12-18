@@ -2,6 +2,7 @@ import { Capacitor, registerPlugin } from "@capacitor/core";
 import { Preferences } from "@capacitor/preferences";
 import type { GlucoseEntry, InsulinEntry } from "@/frontend/lib/types";
 import { getLocalDateKey } from "@/frontend/lib/date-utils";
+import type { DailyInsulinSummary } from "@/features/insulin";
 
 interface WidgetPluginInterface {
   updateWidgetData(data: {
@@ -11,6 +12,26 @@ interface WidgetPluginInterface {
     todayCount: number;
     sparkline: number[];
   }): Promise<void>;
+
+  syncInsulinWidgetData(data: {
+    date: string;
+    completedCount: number;
+    totalCount: number;
+    slots: Record<string, { status: string; time: string; units: number }>;
+  }): Promise<void>;
+
+  getPendingInsulinConfirmations(): Promise<{
+    confirmations: Array<{
+      id: string;
+      slot_key: string;
+      entry_date: string;
+      status: string;
+      timestamp: number;
+    }>;
+  }>;
+  clearPendingInsulinConfirmations(): Promise<void>;
+  acknowledgeInsulinConfirmations?(options: { ids: string[] }): Promise<void>;
+
   saveQuickInsulinPresets(data: {
     preset1: number;
     preset2: number;
@@ -111,6 +132,65 @@ export const widgetService = {
       });
     } catch (e) {
       console.error("[widgetService] Error updating native widgets:", e);
+    }
+  },
+
+  /**
+   * Sync daily insulin dose tracking state to native Android 4x2 widget
+   */
+  async syncInsulinTrackerWidget(summary: DailyInsulinSummary): Promise<void> {
+    if (!Capacitor.isNativePlatform()) return;
+
+    try {
+      const slotMap: Record<string, { status: string; time: string; units: number }> = {};
+      for (const slot of summary.regularSlots) {
+        slotMap[slot.slotKey] = {
+          status: slot.status,
+          time: slot.displayTime,
+          units: slot.recordedUnits || 0,
+        };
+      }
+
+      await WidgetPlugin.syncInsulinWidgetData({
+        date: summary.entryDate,
+        completedCount: summary.completedRegularCount,
+        totalCount: summary.totalRegularCount,
+        slots: slotMap,
+      });
+    } catch (e) {
+      console.error("[widgetService] Error syncing insulin tracker to widget:", e);
+    }
+  },
+
+  /**
+   * Check and sync any dose confirmations made directly on the native widget
+   */
+  async checkAndSyncWidgetConfirmations(
+    onConfirmSlot: (slotKey: string, entryDate: string) => Promise<void>
+  ): Promise<void> {
+    if (!Capacitor.isNativePlatform()) return;
+
+    try {
+      const res = await WidgetPlugin.getPendingInsulinConfirmations();
+      if (res && res.confirmations && res.confirmations.length > 0) {
+        console.log(`[widgetService] Syncing ${res.confirmations.length} widget dose confirmations...`);
+        const processedIds: string[] = [];
+        for (const conf of res.confirmations) {
+          try {
+            await onConfirmSlot(conf.slot_key, conf.entry_date);
+            processedIds.push(conf.id);
+          } catch (err) {
+            console.error(`[widgetService] Failed to sync widget confirmation for ${conf.slot_key}:`, err);
+          }
+        }
+        if (typeof WidgetPlugin.acknowledgeInsulinConfirmations === "function" && processedIds.length > 0) {
+          await WidgetPlugin.acknowledgeInsulinConfirmations({ ids: processedIds });
+        } else {
+          await WidgetPlugin.clearPendingInsulinConfirmations();
+        }
+      }
+    } catch (e) {
+      console.error("[widgetService] Error checking pending widget confirmations:", e);
     }
   },
 

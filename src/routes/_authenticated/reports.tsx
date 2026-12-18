@@ -55,6 +55,7 @@ function ReportsPage() {
   const {
     glucose: globalGlucose,
     insulin: globalInsulin,
+    extraInsulinDoses,
     weight: globalWeight,
     food: globalFood,
     refreshData,
@@ -130,10 +131,34 @@ function ReportsPage() {
     }).filter((s) => s.count > 0);
   }, [glucose]);
 
-  const insulinTrend = insulin.map((i) => ({
-    date: format(new Date(i.entry_date), "MM/dd"),
-    total: Number(i.morning) + Number(i.lunch) + (Number(i.afternoon) || 0) + Number(i.evening) + Number(i.night),
-  }));
+  const insulinTrend = useMemo(() => {
+    const sinceDate = format(subDays(new Date(), days), "yyyy-MM-dd");
+    const byDate = new Map<string, number>();
+
+    for (const i of insulin) {
+      const dateKey = i.entry_date.split("T")[0];
+      const regTotal =
+        (Number(i.morning) || 0) +
+        (Number(i.lunch) || 0) +
+        (Number(i.afternoon) || 0) +
+        (Number(i.evening) || 0) +
+        (Number(i.night) || 0);
+      byDate.set(dateKey, (byDate.get(dateKey) || 0) + regTotal);
+    }
+
+    for (const ed of extraInsulinDoses) {
+      const dateKey = ed.entry_date?.split("T")[0];
+      if (!dateKey || dateKey < sinceDate || ed.status !== "taken") continue;
+      byDate.set(dateKey, (byDate.get(dateKey) || 0) + (Number(ed.units) || 0));
+    }
+
+    return Array.from(byDate.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([dateKey, total]) => ({
+        date: format(new Date(`${dateKey}T12:00:00`), "MM/dd"),
+        total: Math.round((total + Number.EPSILON) * 100) / 100,
+      }));
+  }, [insulin, extraInsulinDoses, days]);
 
   const weightTrend = weight.map((w) => ({
     date: format(new Date(w.entry_date), "MM/dd"),

@@ -1,0 +1,14 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Bed icon -->
+    <path
+        android:fillColor="#0284C7"
+        android:pathData="M19,7H11V14H3V5H1V20H3V17H21V20H23V11C23,8.79 21.21,7 19,7Z" />
+    <!-- Pillow -->
+    <path
+        android:fillColor="#0284C7"
+        android:pathData="M7,11 C8.1,11 9,10.1 9,9 C9,7.9 8.1,7 7,7 C5.9,7 5,7.9 5,9 C5,10.1 5.9,11 7,11 Z" />
+</vector>

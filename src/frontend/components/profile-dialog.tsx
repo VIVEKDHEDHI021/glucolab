@@ -101,7 +101,12 @@ export function ProfileDialog({ open, onOpenChange, onSaved }: Props) {
           </div>
 
           <DialogFooter className="pt-2">
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => onOpenChange(false)}
+              className="rounded-xl border border-border/70 bg-muted/60 hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
+            >
               Cancel
             </Button>
             <Button type="submit" disabled={saving}>

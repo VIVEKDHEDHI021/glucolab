@@ -1,0 +1,18 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Morning / Sunrise sun -->
+    <path
+        android:fillColor="#0284C7"
+        android:pathData="M12,7 A5,5 0 0,0 7,12 L17,12 A5,5 0 0,0 12,7 Z" />
+    <!-- Horizon Line -->
+    <path
+        android:fillColor="#0284C7"
+        android:pathData="M3,14 H21 V16 H3 Z" />
+    <!-- Sun Rays -->
+    <path
+        android:fillColor="#0284C7"
+        android:pathData="M11,3 H13 V6 H11 Z M4.9,5.9 L6.3,4.5 L8.4,6.6 L7,8 Z M19.1,5.9 L17.7,4.5 L15.6,6.6 L17,8 Z" />
+</vector>

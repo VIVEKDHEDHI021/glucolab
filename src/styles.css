@@ -356,6 +356,73 @@
   animation: shimmer 1.5s infinite linear;
 }
 
+@keyframes swipeArrowNudge {
+  0%, 100% {
+    transform: translateX(0) translate3d(0, 0, 0);
+    opacity: 0.75;
+  }
+  50% {
+    transform: translateX(-4px) translate3d(0, 0, 0);
+    opacity: 1;
+  }
+}
+
+@keyframes checkPop {
+  0% {
+    transform: scale(0.65) translate3d(0, 0, 0);
+    opacity: 0;
+  }
+  65% {
+    transform: scale(1.1) translate3d(0, 0, 0);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1) translate3d(0, 0, 0);
+    opacity: 1;
+  }
+}
+
+@keyframes cardConfirmPop {
+  0% {
+    transform: scale(0.992) translate3d(0, 0, 0);
+  }
+  55% {
+    transform: scale(1.008) translate3d(0, 0, 0);
+  }
+  100% {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+.animate-swipe-arrow {
+  animation: swipeArrowNudge 1.8s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.animate-check-pop {
+  animation: checkPop 0.32s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.animate-card-confirm {
+  animation: cardConfirmPop 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-fade-in,
+  .animate-slide-up,
+  .animate-slide-up-card,
+  .animate-float,
+  .animate-pulse-scale,
+  .animate-shimmer,
+  .animate-swipe-arrow,
+  .animate-check-pop,
+  .animate-card-confirm {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
 /* Custom interactive ripple scale simulator */
 .btn-ripple-effect:active {
   transform: scale(0.97) translate3d(0, 0, 0);

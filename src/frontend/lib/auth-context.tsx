@@ -258,8 +258,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               } catch (err) {
                 console.error("[AUTH] Error processing OAuth callback deep link:", err);
               }
+            } else if (event.url.includes("open=extra-dose") || event.url.includes("extra-dose")) {
+              window.dispatchEvent(new CustomEvent("glucolab:open-extra-dose"));
             }
           });
+        });
+
+        // Check if app was cold-started with a deep link
+        import("@capacitor/app").then(({ App }) => {
+          App.getLaunchUrl()
+            .then((launch) => {
+              if (
+                launch &&
+                launch.url &&
+                (launch.url.includes("open=extra-dose") || launch.url.includes("extra-dose"))
+              ) {
+                window.dispatchEvent(new CustomEvent("glucolab:open-extra-dose"));
+              }
+            })
+            .catch(() => {});
         });
       }
     });

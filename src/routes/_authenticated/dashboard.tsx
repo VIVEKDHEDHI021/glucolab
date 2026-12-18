@@ -8,7 +8,6 @@ import {
   Scale,
   Plus,
   TrendingUp,
-  AlertCircle,
   Clock,
   Maximize2,
   X,
@@ -17,8 +16,6 @@ import {
   CheckCircle2,
   Pencil,
   Utensils,
-  Sparkles,
-  ShieldCheck,
 } from "lucide-react";
 import { toast } from "sonner";
 import { format, subDays, isAfter } from "date-fns";
@@ -52,12 +49,7 @@ import {
   type FoodEntry,
   type ReadingType,
 } from "@/frontend/lib/types";
-import {
-  calculatePeriodStats,
-  calculatePairedMealDeltas,
-  analyzeFoodGlucoseCorrelations,
-  generatePatientInsights,
-} from "@/frontend/lib/food-glucose-analysis";
+import { InsulinDoseTracker, computeDailyInsulinSummary } from "@/features/insulin";
 import { cn } from "@/frontend/lib/utils";
 import { Tabs, TabsList, TabsTrigger } from "@/frontend/components/ui/tabs";
 
@@ -111,12 +103,26 @@ const CustomDot = (props: any) => {
 function DashboardPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const { glucose, insulin, weight, food, profileName, refreshData, initialized, loading } = useHealthData();
+  const {
+    glucose,
+    insulin,
+    insulinSlotStatuses,
+    extraInsulinDoses,
+    weight,
+    food,
+    profileName,
+    refreshData,
+    initialized,
+    loading,
+  } = useHealthData();
   const [glucoseOpen, setGlucoseOpen] = useState(false);
   const [editingGlucose, setEditingGlucose] = useState<GlucoseEntry | null>(null);
   const [insulinOpen, setInsulinOpen] = useState(false);
   const [editingInsulinDate, setEditingInsulinDate] = useState<string | null>(null);
   const [editingInsulinId, setEditingInsulinId] = useState<string | null>(null);
+  const [editingInsulinSlot, setEditingInsulinSlot] = useState<
+    "morning" | "lunch" | "afternoon" | "evening" | "night" | null
+  >(null);
   const [weightOpen, setWeightOpen] = useState(false);
   const [editingWeight, setEditingWeight] = useState<WeightEntry | null>(null);
   const [foodOpen, setFoodOpen] = useState(false);
@@ -155,32 +161,6 @@ function DashboardPage() {
     };
   }, [user?.id]);
 
-  // Compute patient insights asynchronously in background to prevent blocking initial dashboard paint
-  const [patientInsights, setPatientInsights] = useState<any[]>([]);
-
-  useEffect(() => {
-    if (glucose.length === 0) {
-      setPatientInsights([]);
-      return;
-    }
-
-    const timer = setTimeout(() => {
-      const periodStats = calculatePeriodStats(glucose);
-      const pairedDeltas = calculatePairedMealDeltas(glucose);
-      const foodCorrelations = analyzeFoodGlucoseCorrelations(food, glucose);
-      const insights = generatePatientInsights({
-        periodStats,
-        pairedDeltas,
-        foodCorrelations,
-        insulinEntries: insulin,
-        glucoseReadings: glucose,
-      });
-      setPatientInsights(insights);
-    }, 40);
-
-    return () => clearTimeout(timer);
-  }, [glucose, food, insulin]);
-
   const load = async () => {
     await refreshData(true);
     if (user?.id) {
@@ -204,7 +184,7 @@ function DashboardPage() {
   useEffect(() => {
     const handleHealthDataUpdated = async (e?: any) => {
       // Targeted insulin update is already optimistically updated in context; skip full database refetch
-      if (e?.detail?.entity === "insulin") {
+      if (e?.detail?.entity === "insulin" || e?.detail?.entity === "insulin_tracking") {
         console.log("[DASHBOARD] Targeted insulin update detected, avoiding full refresh");
         return;
       }
@@ -312,6 +292,21 @@ function DashboardPage() {
     night: cachedSummary.latestInsulin.night,
   } as any : undefined);
 
+  const latestInsulinDate = latestInsulin?.entry_date?.split("T")[0];
+  const latestExtraUnits = useMemo(() => {
+    if (!latestInsulinDate) return 0;
+    return extraInsulinDoses
+      .filter((d) => d.entry_date?.split("T")[0] === latestInsulinDate && d.status === "taken")
+      .reduce((sum, d) => sum + (Number(d.units) || 0), 0);
+  }, [extraInsulinDoses, latestInsulinDate]);
+
+  const todayKey = getLocalDateKey();
+  const todayTakenExtraUnits = useMemo(() => {
+    return extraInsulinDoses
+      .filter((d) => d.entry_date?.split("T")[0] === todayKey && d.status === "taken")
+      .reduce((sum, d) => sum + (Number(d.units) || 0), 0);
+  }, [extraInsulinDoses, todayKey]);
+
   const insulinFmt = latestInsulin
     ? latestInsulin.afternoon && Number(latestInsulin.afternoon) > 0
       ? `${Math.round(Number(latestInsulin.morning) || 0)}-${Math.round(Number(latestInsulin.lunch) || 0)}-${Math.round(Number(latestInsulin.afternoon) || 0)}-${Math.round(Number(latestInsulin.evening) || 0)}-${Math.round(Number(latestInsulin.night) || 0)}`
@@ -320,15 +315,34 @@ function DashboardPage() {
       ? cachedSummary.todayInsulin.breakdown.afternoon > 0
         ? `${cachedSummary.todayInsulin.breakdown.morning}-${cachedSummary.todayInsulin.breakdown.lunch}-${cachedSummary.todayInsulin.breakdown.afternoon}-${cachedSummary.todayInsulin.breakdown.evening}-${cachedSummary.todayInsulin.breakdown.night}`
         : `${cachedSummary.todayInsulin.breakdown.morning}-${cachedSummary.todayInsulin.breakdown.lunch}-${cachedSummary.todayInsulin.breakdown.evening}-${cachedSummary.todayInsulin.breakdown.night}`
-      : "—";
+      : todayTakenExtraUnits > 0
+        ? `${Math.round((todayTakenExtraUnits + Number.EPSILON) * 100) / 100}u`
+        : "—";
 
-  const insulinTotal = latestInsulin
-    ? Math.round(Number(latestInsulin.morning) || 0) +
-      Math.round(Number(latestInsulin.lunch) || 0) +
-      Math.round(Number(latestInsulin.afternoon) || 0) +
-      Math.round(Number(latestInsulin.evening) || 0) +
-      Math.round(Number(latestInsulin.night) || 0)
-    : (cachedSummary?.todayInsulin?.totalUnits || 0);
+  const latestInsulinBaseSummary = useMemo(() => {
+    if (!latestInsulinDate) return null;
+    return computeDailyInsulinSummary({
+      entryDate: latestInsulinDate,
+      insulinEntries: insulin,
+      slotStatuses: insulinSlotStatuses,
+      extraDoses: extraInsulinDoses,
+    });
+  }, [latestInsulinDate, insulin, insulinSlotStatuses, extraInsulinDoses]);
+
+  const insulinTotal = latestInsulinBaseSummary && latestInsulin
+    ? latestInsulinBaseSummary.totalAdministeredUnits
+    : latestInsulin
+      ? Math.round(
+          ((Number(latestInsulin.morning) || 0) +
+            (Number(latestInsulin.lunch) || 0) +
+            (Number(latestInsulin.afternoon) || 0) +
+            (Number(latestInsulin.evening) || 0) +
+            (Number(latestInsulin.night) || 0) +
+            latestExtraUnits +
+            Number.EPSILON) *
+            100
+        ) / 100
+      : Math.round(((cachedSummary?.todayInsulin?.totalUnits || todayTakenExtraUnits) + Number.EPSILON) * 100) / 100;
 
   const trendAgo = useMemo(() => subDays(new Date(), days), [days]);
   const trendReadings = useMemo(() => {
@@ -400,7 +414,7 @@ function DashboardPage() {
 
   return (
     <>
-      <div className="space-y-5 md:space-y-6 animate-fade-in">
+      <div className="space-y-4 sm:space-y-6 animate-fade-in pb-24 sm:pb-32">
 
       {/* Stat cards */}
       <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
@@ -448,7 +462,9 @@ function DashboardPage() {
               ? `Total: ${insulinTotal} units · ${format(parseLocalDate(latestInsulin.entry_date), "MMM d")}`
               : cachedSummary?.todayInsulin?.totalUnits
                 ? `Total: ${cachedSummary.todayInsulin.totalUnits} units · Today`
-                : "No data"
+                : todayTakenExtraUnits > 0
+                  ? `Extra doses · Today`
+                  : "No data"
           }
           onEdit={latestInsulin ? () => {
             setEditingInsulinDate(latestInsulin.entry_date.split("T")[0]);
@@ -483,6 +499,17 @@ function DashboardPage() {
           }}
         />
       </div>
+
+      {/* Today's Insulin Doses (Swipe-to-Complete & Extra Doses) */}
+      <InsulinDoseTracker
+        onConfirmRegularUnits={(slotDbCol, date) => {
+          const dayRecord = insulin.find((i) => i.entry_date?.split("T")[0] === date);
+          setEditingInsulinDate(date);
+          setEditingInsulinId(dayRecord?.id || null);
+          setEditingInsulinSlot(slotDbCol);
+          setInsulinOpen(true);
+        }}
+      />
 
       {/* Chart */}
       <div className="rounded-2xl border border-border bg-card p-4 sm:p-6 shadow-soft">
@@ -586,83 +613,6 @@ function DashboardPage() {
         )}
       </div>
       {/* End of animated content wrapper to prevent stacking context constraints */}
-
-      {/* Personalized Food & Glucose Insights Card */}
-      <div className="rounded-2xl border border-border bg-card p-4 sm:p-5 shadow-soft space-y-3.5">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
-              <Sparkles className="h-4 w-4" />
-            </div>
-            <div>
-              <h3 className="font-display text-sm font-bold">Personalized Pattern Insights</h3>
-              <p className="text-[11px] text-muted-foreground">
-                Observed correlations across meals, food logs, and glucose readings
-              </p>
-            </div>
-          </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => navigate({ to: "/reports" })}
-            className="text-xs text-primary font-medium hover:underline"
-          >
-            View analytics
-          </Button>
-        </div>
-
-        {patientInsights.length > 0 ? (
-          <div className="space-y-2">
-            {patientInsights.slice(0, 3).map((insight) => (
-              <div
-                key={insight.id}
-                className={cn(
-                  "rounded-xl border p-3 text-xs space-y-1 transition-colors",
-                  insight.severity === "alert"
-                    ? "border-destructive/30 bg-destructive/5 text-foreground"
-                    : insight.severity === "warning"
-                    ? "border-amber-500/30 bg-amber-500/5 text-foreground"
-                    : "border-border/60 bg-background/50 text-foreground"
-                )}
-              >
-                <div className="flex items-center justify-between font-semibold">
-                  <div className="flex items-center gap-1.5">
-                    {insight.severity === "alert" ? (
-                      <AlertCircle className="h-3.5 w-3.5 text-destructive shrink-0" />
-                    ) : (
-                      <Sparkles className="h-3.5 w-3.5 text-primary shrink-0" />
-                    )}
-                    <span>{insight.title}</span>
-                  </div>
-                  {insight.supportingObservations > 0 && (
-                    <span className="text-[10px] text-muted-foreground font-normal">
-                      {insight.supportingObservations} record{insight.supportingObservations > 1 ? "s" : ""}
-                    </span>
-                  )}
-                </div>
-                <p className="text-muted-foreground leading-relaxed">{insight.message}</p>
-                {insight.safetyNote && (
-                  <p className="text-[10px] text-muted-foreground/80 font-medium italic pt-0.5">
-                    Note: {insight.safetyNote}
-                  </p>
-                )}
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="rounded-xl border border-dashed border-border/70 p-4 text-center text-xs text-muted-foreground">
-            Log food along with your glucose readings to identify personalized recurring patterns.
-          </div>
-        )}
-
-        {/* Safety Disclaimer Banner */}
-        <div className="flex items-center gap-2 rounded-lg bg-muted/40 px-3 py-2 text-[10px] text-muted-foreground">
-          <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-muted-foreground/80" />
-          <span>
-            Informational correlation analysis only. Not medical advice. Never adjust insulin dosages without consulting your clinician.
-          </span>
-        </div>
-      </div>
       </div>
 
       <GlucoseDialog
@@ -690,10 +640,12 @@ function DashboardPage() {
           if (!o) {
             setEditingInsulinDate(null);
             setEditingInsulinId(null);
+            setEditingInsulinSlot(null);
           }
         }}
         initialDate={editingInsulinDate || undefined}
         entryId={editingInsulinId || undefined}
+        initialSlot={editingInsulinSlot || undefined}
         onSaved={() => {}}
       />
       <WeightDialog
@@ -828,10 +780,11 @@ function DashboardPage() {
             <Button
               variant="outline"
               size="icon"
-              className="rounded-xl h-10 w-10"
+              className="rounded-full h-8 w-8 bg-muted/80 hover:bg-muted border border-border/60 text-muted-foreground hover:text-foreground active:scale-95 transition-all shadow-xs flex items-center justify-center"
               onClick={() => setIsFullscreen(false)}
+              aria-label="Close fullscreen chart"
             >
-              <X className="h-5 w-5" />
+              <X className="h-4 w-4" />
             </Button>
           </div>
 
@@ -1084,12 +1037,12 @@ function StatCard({
     <div
       onClick={onClick}
       className={cn(
-        "group relative rounded-2xl border border-border bg-card p-4 shadow-soft sm:p-5 transition-all duration-200",
+        "group relative rounded-2xl border border-border bg-card p-4 sm:p-5 shadow-soft transition-all duration-200",
         onClick && "cursor-pointer hover:border-primary/40 hover:shadow-md active:scale-[0.99]"
       )}
     >
       <div className="flex items-center justify-between">
-        <div className="text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+        <div className="text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-muted-foreground truncate">
           {label}
         </div>
         <div className="flex items-center gap-1.5">

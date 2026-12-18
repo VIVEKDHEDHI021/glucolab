@@ -37,15 +37,23 @@ export function InsulinDialog({
   onSaved,
   initialDate,
   entryId,
+  initialSlot,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
   onSaved?: () => void;
   initialDate?: string;
   entryId?: string;
+  initialSlot?: SlotKey;
 }) {
   const { user } = useAuth();
-  const { insulin: cachedInsulinList, optimisticAddOrUpdateInsulin, rollbackOptimisticInsulin } = useHealthData();
+  const {
+    insulin: cachedInsulinList,
+    insulinSlotStatuses,
+    optimisticAddOrUpdateInsulin,
+    rollbackOptimisticInsulin,
+    optimisticUpsertSlotStatus,
+  } = useHealthData();
   const dateCacheRef = useRef<Map<string, any>>(new Map());
 
   const [saving, setSaving] = useState(false);
@@ -53,7 +61,7 @@ export function InsulinDialog({
   const [entryDate, setEntryDate] = useState(() => initialDate || getLocalDateKey());
   const [hasExistingRecord, setHasExistingRecord] = useState(false);
   const [existingRecordId, setExistingRecordId] = useState<string | null>(entryId || null);
-  const [activeSlot, setActiveSlot] = useState<SlotKey>("morning");
+  const [activeSlot, setActiveSlot] = useState<SlotKey>(initialSlot || "morning");
   const [inputMode, setInputMode] = useState<"wheel" | "keypad">("wheel");
   const [collectionStatus, setCollectionStatus] = useState<DailyStatus>("EMPTY");
   const [revision, setRevision] = useState<number>(1);
@@ -91,6 +99,10 @@ export function InsulinDialog({
       setEntryDate(initial);
       setExistingRecordId(entryId || null);
       setHasExistingRecord(Boolean(entryId));
+      setActiveSlot(initialSlot || "morning");
+      if (initialSlot === "afternoon") {
+        setShowAfternoon(true);
+      }
       isSubmittingRef.current = false;
       stableCreateIdRef.current = null;
       idempotencyKeyRef.current = null;
@@ -103,7 +115,7 @@ export function InsulinDialog({
       setHasExistingRecord(false);
       modifiedSlotsRef.current.clear();
     }
-  }, [open, initialDate, entryId]);
+  }, [open, initialDate, entryId, initialSlot]);
 
   // Load existing data when opening or when entryDate changes
   useEffect(() => {
@@ -250,6 +262,7 @@ export function InsulinDialog({
     if (modifiedSlotsRef.current.size === 0) {
       modifiedSlotsRef.current.add(activeSlot);
     }
+    const editedSlotsSnapshot = Array.from(modifiedSlotsRef.current);
 
     const isUuid = (val?: string | null) =>
       Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val));
@@ -310,7 +323,7 @@ export function InsulinDialog({
     const savePromise = insulinService.updateDailyRecord(targetIdentifier, payload);
 
     savePromise
-      .then((res) => {
+      .then(async (res) => {
         if (res.error || !res.data) throw new Error(res.error || "Save failed");
         const savedEntry: InsulinEntry = {
           id: res.data.id,
@@ -325,6 +338,37 @@ export function InsulinDialog({
         };
         optimisticAddOrUpdateInsulin(savedEntry);
         dateCacheRef.current.set(dateOnly, savedEntry);
+
+        // If the user explicitly recorded positive units for a regular slot, promote only that
+        // modified slot's completion status to 'taken' without touching other slots.
+        try {
+          const colToSlotKey: Record<string, "breakfast" | "lunch" | "dinner" | "bedtime"> = {
+            morning: "breakfast",
+            lunch: "lunch",
+            evening: "dinner",
+            night: "bedtime",
+          };
+          for (const editedCol of editedSlotsSnapshot) {
+            const mappedSlotKey = colToSlotKey[editedCol];
+            const savedVal = Number((savedEntry as any)[editedCol] || 0);
+            if (mappedSlotKey && savedVal > 0) {
+              const existingStatus = insulinSlotStatuses.find(
+                (s) => s.entry_date?.split("T")[0] === dateOnly && s.slot_key === mappedSlotKey
+              );
+              if (existingStatus?.status !== "taken") {
+                const resStatus = await insulinService.setSlotCompletionStatus({
+                  entry_date: dateOnly,
+                  slot_key: mappedSlotKey,
+                  status: "taken",
+                  schedule_id: savedEntry.id,
+                });
+                if (resStatus.data) {
+                  optimisticUpsertSlotStatus(resStatus.data);
+                }
+              }
+            }
+          }
+        } catch {}
       })
       .catch((err) => {
         console.error("[INSULIN_DIALOG] Failed to persist insulin doses:", err);
@@ -655,7 +699,7 @@ export function InsulinDialog({
               variant="outline"
               onClick={() => onOpenChange(false)}
               disabled={saving}
-              className="flex-1 rounded-xl text-xs h-9 border-border/80"
+              className="flex-1 rounded-xl text-xs h-9 border border-border/70 bg-muted/60 hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
             >
               Cancel
             </Button>

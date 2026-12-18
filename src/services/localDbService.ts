@@ -67,6 +67,31 @@ export const localDbService = {
           recorded_at TEXT,
           sync_status TEXT DEFAULT 'synced'
         );
+        CREATE TABLE IF NOT EXISTS insulin_slot_status (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          entry_date TEXT NOT NULL,
+          slot_key TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'pending',
+          taken_at TEXT,
+          schedule_id TEXT,
+          created_at TEXT,
+          updated_at TEXT,
+          sync_status TEXT DEFAULT 'synced'
+        );
+        CREATE TABLE IF NOT EXISTS insulin_extra_doses (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          entry_date TEXT NOT NULL,
+          dose_time TEXT NOT NULL,
+          units REAL NOT NULL,
+          notes TEXT,
+          status TEXT NOT NULL DEFAULT 'pending',
+          taken_at TEXT,
+          created_at TEXT,
+          updated_at TEXT,
+          sync_status TEXT DEFAULT 'synced'
+        );
         CREATE TABLE IF NOT EXISTS weight_entries (
           id TEXT PRIMARY KEY,
           user_id TEXT,
@@ -109,6 +134,8 @@ export const localDbService = {
         CREATE INDEX IF NOT EXISTS idx_local_glucose_user_date ON glucose_entries(user_id, date_time DESC);
         CREATE UNIQUE INDEX IF NOT EXISTS idx_local_insulin_user_entry_date ON insulin_entries(user_id, entry_date);
         CREATE UNIQUE INDEX IF NOT EXISTS idx_local_insulin_slots_sched_slot ON insulin_slots(schedule_id, slot_type);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_local_insulin_slot_status_unique ON insulin_slot_status(user_id, entry_date, slot_key);
+        CREATE INDEX IF NOT EXISTS idx_local_insulin_extra_doses_user_date ON insulin_extra_doses(user_id, entry_date DESC, dose_time ASC);
         CREATE INDEX IF NOT EXISTS idx_local_weight_user_date ON weight_entries(user_id, entry_date DESC);
         CREATE INDEX IF NOT EXISTS idx_local_food_user_date ON food_entries(user_id, date_time DESC);
       `;
@@ -405,6 +432,144 @@ export const localDbService = {
     );
   },
 
+  // Cache regular slot completion statuses
+  async cacheInsulinSlotStatuses(statuses: any[]) {
+    if (!isMobile || !database || !statuses?.length) return;
+    try {
+      await database.execute("BEGIN TRANSACTION;");
+      for (const s of statuses) {
+        if (!s?.user_id || !s?.entry_date || !s?.slot_key) continue;
+        const cleanDate = String(s.entry_date).split("T")[0];
+        const rowId = s.id || `${s.user_id}_${cleanDate}_${s.slot_key}`;
+        const nowIso = new Date().toISOString();
+        await database.run(
+          `INSERT INTO insulin_slot_status (id, user_id, entry_date, slot_key, status, taken_at, schedule_id, created_at, updated_at, sync_status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(user_id, entry_date, slot_key) DO UPDATE SET
+             id = CASE
+               WHEN insulin_slot_status.sync_status = 'pending_sync' AND excluded.sync_status = 'synced' THEN insulin_slot_status.id
+               ELSE excluded.id
+             END,
+             status = CASE
+               WHEN insulin_slot_status.sync_status = 'pending_sync' AND excluded.sync_status = 'synced' THEN insulin_slot_status.status
+               ELSE excluded.status
+             END,
+             taken_at = CASE
+               WHEN insulin_slot_status.sync_status = 'pending_sync' AND excluded.sync_status = 'synced' THEN insulin_slot_status.taken_at
+               ELSE excluded.taken_at
+             END,
+             schedule_id = COALESCE(excluded.schedule_id, insulin_slot_status.schedule_id),
+             updated_at = excluded.updated_at,
+             sync_status = CASE
+               WHEN insulin_slot_status.sync_status = 'pending_sync' AND excluded.sync_status = 'synced' THEN 'pending_sync'
+               ELSE excluded.sync_status
+             END`,
+          [
+            rowId,
+            s.user_id,
+            cleanDate,
+            s.slot_key,
+            s.status || "pending",
+            s.taken_at || null,
+            s.schedule_id || null,
+            s.created_at || nowIso,
+            s.updated_at || nowIso,
+            s.sync_status || "synced",
+          ]
+        );
+      }
+      await database.execute("COMMIT;");
+    } catch (err) {
+      try { await database.execute("ROLLBACK;"); } catch {}
+      console.error("[SQLITE] Error caching insulin slot statuses:", err);
+    }
+  },
+
+  async getInsulinSlotStatuses(userId: string) {
+    if (!isMobile || !database) return [];
+    return this.selectQuery(
+      `SELECT * FROM insulin_slot_status WHERE user_id = ? ORDER BY entry_date DESC`,
+      [userId]
+    );
+  },
+
+  // Cache extra insulin doses
+  async cacheExtraDoses(doses: any[]) {
+    if (!isMobile || !database || !doses?.length) return;
+    try {
+      await database.execute("BEGIN TRANSACTION;");
+      for (const d of doses) {
+        if (!d?.id || !d?.user_id || !d?.entry_date) continue;
+        const cleanDate = String(d.entry_date).split("T")[0];
+        const nowIso = new Date().toISOString();
+        await database.run(
+          `INSERT INTO insulin_extra_doses (id, user_id, entry_date, dose_time, units, notes, status, taken_at, created_at, updated_at, sync_status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             entry_date = CASE
+               WHEN insulin_extra_doses.sync_status = 'pending_sync' AND excluded.sync_status = 'synced' THEN insulin_extra_doses.entry_date
+               ELSE excluded.entry_date
+             END,
+             dose_time = CASE
+               WHEN insulin_extra_doses.sync_status = 'pending_sync' AND excluded.sync_status = 'synced' THEN insulin_extra_doses.dose_time
+               ELSE excluded.dose_time
+             END,
+             units = CASE
+               WHEN insulin_extra_doses.sync_status = 'pending_sync' AND excluded.sync_status = 'synced' THEN insulin_extra_doses.units
+               ELSE excluded.units
+             END,
+             notes = CASE
+               WHEN insulin_extra_doses.sync_status = 'pending_sync' AND excluded.sync_status = 'synced' THEN insulin_extra_doses.notes
+               ELSE excluded.notes
+             END,
+             status = CASE
+               WHEN insulin_extra_doses.sync_status = 'pending_sync' AND excluded.sync_status = 'synced' THEN insulin_extra_doses.status
+               ELSE excluded.status
+             END,
+             taken_at = CASE
+               WHEN insulin_extra_doses.sync_status = 'pending_sync' AND excluded.sync_status = 'synced' THEN insulin_extra_doses.taken_at
+               ELSE excluded.taken_at
+             END,
+             updated_at = excluded.updated_at,
+             sync_status = CASE
+               WHEN insulin_extra_doses.sync_status = 'pending_sync' AND excluded.sync_status = 'synced' THEN 'pending_sync'
+               ELSE excluded.sync_status
+             END`,
+          [
+            d.id,
+            d.user_id,
+            cleanDate,
+            d.dose_time || "12:00",
+            Number(d.units),
+            d.notes || null,
+            d.status || "pending",
+            d.taken_at || null,
+            d.created_at || nowIso,
+            d.updated_at || nowIso,
+            d.sync_status || "synced",
+          ]
+        );
+      }
+      await database.execute("COMMIT;");
+    } catch (err) {
+      try { await database.execute("ROLLBACK;"); } catch {}
+      console.error("[SQLITE] Error caching extra insulin doses:", err);
+    }
+  },
+
+  async getExtraDoses(userId: string) {
+    if (!isMobile || !database) return [];
+    return this.selectQuery(
+      `SELECT * FROM insulin_extra_doses WHERE user_id = ? ORDER BY entry_date DESC, dose_time ASC`,
+      [userId]
+    );
+  },
+
+  async deleteExtraDose(id: string) {
+    if (!isMobile || !database || !id) return;
+    await this.runQuery(`DELETE FROM insulin_extra_doses WHERE id = ?`, [id]);
+  },
+
 
   // Cache weight entries (transaction-batched)
   async cacheWeight(entries: any[]) {
@@ -562,6 +727,8 @@ export const localDbService = {
   async getPendingSyncRows() {
     const pendingGlucose = await this.selectQuery(`SELECT * FROM glucose_entries WHERE sync_status = 'pending_sync'`);
     const pendingInsulin = await this.selectQuery(`SELECT * FROM insulin_entries WHERE sync_status = 'pending_sync'`);
+    const pendingSlotStatuses = await this.selectQuery(`SELECT * FROM insulin_slot_status WHERE sync_status = 'pending_sync'`);
+    const pendingExtraDoses = await this.selectQuery(`SELECT * FROM insulin_extra_doses WHERE sync_status = 'pending_sync'`);
     const pendingWeight = await this.selectQuery(`SELECT * FROM weight_entries WHERE sync_status = 'pending_sync'`);
     const pendingFood = await this.selectQuery(`SELECT * FROM food_entries WHERE sync_status = 'pending_sync'`);
     const pendingProfile = await this.selectQuery(`SELECT * FROM profiles WHERE sync_status = 'pending_sync'`);
@@ -570,6 +737,8 @@ export const localDbService = {
     return {
       glucose: pendingGlucose,
       insulin: pendingInsulin,
+      slotStatuses: pendingSlotStatuses,
+      extraDoses: pendingExtraDoses,
       weight: pendingWeight,
       food: pendingFood.map((f: any) => {
         let cats: string[] = [];
@@ -599,6 +768,8 @@ export const localDbService = {
       await database.execute("BEGIN TRANSACTION;");
       await database.run("DELETE FROM glucose_entries WHERE user_id = ?", [userId]);
       await database.run("DELETE FROM insulin_entries WHERE user_id = ?", [userId]);
+      await database.run("DELETE FROM insulin_slot_status WHERE user_id = ?", [userId]);
+      await database.run("DELETE FROM insulin_extra_doses WHERE user_id = ?", [userId]);
       await database.run("DELETE FROM weight_entries WHERE user_id = ?", [userId]);
       await database.run("DELETE FROM food_entries WHERE user_id = ?", [userId]);
       await database.run("DELETE FROM profiles WHERE user_id = ?", [userId]);
@@ -618,6 +789,8 @@ export const localDbService = {
       await database.execute(`
         DELETE FROM glucose_entries;
         DELETE FROM insulin_entries;
+        DELETE FROM insulin_slot_status;
+        DELETE FROM insulin_extra_doses;
         DELETE FROM weight_entries;
         DELETE FROM food_entries;
         DELETE FROM profiles;

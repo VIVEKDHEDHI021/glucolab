@@ -7,6 +7,10 @@ import type {
   CreateInsulinInput,
   UpdateInsulinInput,
   DoseValidationResult,
+  RegularDoseSlotKey,
+  DoseCompletionStatus,
+  CreateExtraDoseInput,
+  UpdateExtraDoseInput,
 } from "../types/insulin.types";
 
 export const MAX_SAFE_INSULIN_DOSE = 200.0;
@@ -264,4 +268,154 @@ export function evaluateDailyStatus(
   if (recordedCount === slots.length) return "COMPLETE";
   return "PARTIAL";
 }
+
+const VALID_REGULAR_SLOT_KEYS: ReadonlySet<RegularDoseSlotKey> = new Set([
+  "breakfast",
+  "lunch",
+  "dinner",
+  "bedtime",
+]);
+
+export function validateSlotKey(
+  slotKey: unknown
+): { isValid: boolean; value?: RegularDoseSlotKey; error?: string } {
+  if (typeof slotKey !== "string" || !VALID_REGULAR_SLOT_KEYS.has(slotKey as RegularDoseSlotKey)) {
+    return { isValid: false, error: `Invalid regular dose slot "${String(slotKey)}".` };
+  }
+  return { isValid: true, value: slotKey as RegularDoseSlotKey };
+}
+
+export function validateCompletionStatus(
+  status: unknown
+): { isValid: boolean; value?: DoseCompletionStatus; error?: string } {
+  if (status !== "pending" && status !== "taken") {
+    return { isValid: false, error: `Invalid completion status "${String(status)}".` };
+  }
+  return { isValid: true, value: status };
+}
+
+export function validateDoseTime(
+  rawTime: unknown
+): { isValid: boolean; cleanTime?: string; error?: string } {
+  if (typeof rawTime !== "string") {
+    return { isValid: false, error: "Dose time is required in HH:mm format." };
+  }
+  const trimmed = rawTime.trim();
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(trimmed)) {
+    return { isValid: false, error: `Invalid time "${rawTime}". Expected HH:mm (24-hour).` };
+  }
+  return { isValid: true, cleanTime: trimmed };
+}
+
+export function validatePositiveDose(
+  rawDose: unknown,
+  label: string = "extra dose"
+): DoseValidationResult {
+  const base = validateDose(rawDose, label);
+  if (!base.isValid) return base;
+  if (base.value === null || base.value === undefined || base.value <= 0) {
+    return { isValid: false, error: `Insulin units for ${label} must be greater than 0.` };
+  }
+  return base;
+}
+
+export function validateCreateExtraDosePayload(input: CreateExtraDoseInput): {
+  isValid: boolean;
+  cleanPayload?: CreateExtraDoseInput;
+  error?: string;
+} {
+  const dateCheck = validateDate(input.entry_date);
+  if (!dateCheck.isValid || !dateCheck.cleanDate) {
+    return { isValid: false, error: dateCheck.error };
+  }
+
+  const timeCheck = validateDoseTime(input.dose_time);
+  if (!timeCheck.isValid || !timeCheck.cleanTime) {
+    return { isValid: false, error: timeCheck.error };
+  }
+
+  const unitsCheck = validatePositiveDose(input.units, "extra insulin dose");
+  if (!unitsCheck.isValid || unitsCheck.value === null || unitsCheck.value === undefined) {
+    return { isValid: false, error: unitsCheck.error };
+  }
+
+  const notesCheck = validateNotes(input.notes);
+  if (!notesCheck.isValid) {
+    return { isValid: false, error: notesCheck.error };
+  }
+
+  const status = input.status ?? "pending";
+  const statusCheck = validateCompletionStatus(status);
+  if (!statusCheck.isValid || !statusCheck.value) {
+    return { isValid: false, error: statusCheck.error };
+  }
+
+  return {
+    isValid: true,
+    cleanPayload: {
+      ...(input.id ? { id: input.id } : {}),
+      entry_date: dateCheck.cleanDate,
+      dose_time: timeCheck.cleanTime,
+      units: unitsCheck.value,
+      notes: notesCheck.cleanNotes,
+      status: statusCheck.value,
+      taken_at: statusCheck.value === "taken" ? (input.taken_at || new Date().toISOString()) : null,
+    },
+  };
+}
+
+export function validateUpdateExtraDosePayload(input: UpdateExtraDoseInput): {
+  isValid: boolean;
+  cleanPayload?: UpdateExtraDoseInput;
+  error?: string;
+} {
+  const clean: UpdateExtraDoseInput = {};
+
+  if (input.entry_date !== undefined) {
+    const dateCheck = validateDate(input.entry_date);
+    if (!dateCheck.isValid || !dateCheck.cleanDate) {
+      return { isValid: false, error: dateCheck.error };
+    }
+    clean.entry_date = dateCheck.cleanDate;
+  }
+
+  if (input.dose_time !== undefined) {
+    const timeCheck = validateDoseTime(input.dose_time);
+    if (!timeCheck.isValid || !timeCheck.cleanTime) {
+      return { isValid: false, error: timeCheck.error };
+    }
+    clean.dose_time = timeCheck.cleanTime;
+  }
+
+  if (input.units !== undefined) {
+    const unitsCheck = validatePositiveDose(input.units, "extra insulin dose");
+    if (!unitsCheck.isValid || unitsCheck.value === null || unitsCheck.value === undefined) {
+      return { isValid: false, error: unitsCheck.error };
+    }
+    clean.units = unitsCheck.value;
+  }
+
+  if (input.notes !== undefined) {
+    const notesCheck = validateNotes(input.notes);
+    if (!notesCheck.isValid) {
+      return { isValid: false, error: notesCheck.error };
+    }
+    clean.notes = notesCheck.cleanNotes;
+  }
+
+  if (input.status !== undefined) {
+    const statusCheck = validateCompletionStatus(input.status);
+    if (!statusCheck.isValid || !statusCheck.value) {
+      return { isValid: false, error: statusCheck.error };
+    }
+    clean.status = statusCheck.value;
+    clean.taken_at =
+      statusCheck.value === "taken" ? (input.taken_at ?? new Date().toISOString()) : null;
+  } else if (input.taken_at !== undefined) {
+    clean.taken_at = input.taken_at;
+  }
+
+  return { isValid: true, cleanPayload: clean };
+}
+
 

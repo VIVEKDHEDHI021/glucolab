@@ -39,7 +39,16 @@ export const syncService = {
 
     try {
       console.log("[SYNC] Querying pending records from SQLite...");
-      const { glucose, insulin, weight, food, profile, scans } = await localDbService.getPendingSyncRows();
+      const {
+        glucose,
+        insulin,
+        slotStatuses = [],
+        extraDoses = [],
+        weight,
+        food,
+        profile,
+        scans,
+      } = await localDbService.getPendingSyncRows();
 
       let syncedCount = 0;
 
@@ -95,6 +104,75 @@ export const syncService = {
             console.error(`[SYNC] Failed to sync insulin ID ${ins.id}:`, res.error);
           }
         }
+      }
+
+      // 2b. Sync Insulin Slot Completion Statuses
+      if (slotStatuses.length > 0) {
+        console.log(`[SYNC] Syncing ${slotStatuses.length} insulin slot statuses...`);
+        for (const st of slotStatuses) {
+          const { error } = await supabase
+            .from("insulin_slot_status")
+            .upsert(
+              {
+                user_id: st.user_id,
+                entry_date: st.entry_date,
+                slot_key: st.slot_key,
+                status: st.status,
+                taken_at: st.taken_at || null,
+                schedule_id: st.schedule_id || null,
+              },
+              { onConflict: "user_id,entry_date,slot_key" }
+            );
+
+          if (!error) {
+            await localDbService.runQuery(
+              `UPDATE insulin_slot_status SET sync_status = 'synced' WHERE id = ?`,
+              [st.id]
+            );
+            syncedCount++;
+          } else {
+            console.error(`[SYNC] Failed to sync insulin slot status ${st.id}:`, error);
+          }
+        }
+      }
+
+      // 2c. Sync Extra Insulin Doses & Pending Deletions
+      if (extraDoses.length > 0) {
+        console.log(`[SYNC] Syncing ${extraDoses.length} extra insulin doses...`);
+        for (const ed of extraDoses) {
+          const { error } = await supabase
+            .from("insulin_extra_doses")
+            .upsert(
+              {
+                id: ed.id,
+                user_id: ed.user_id,
+                entry_date: ed.entry_date,
+                dose_time: ed.dose_time,
+                units: ed.units,
+                notes: ed.notes || null,
+                status: ed.status,
+                taken_at: ed.taken_at || null,
+              },
+              { onConflict: "id" }
+            );
+
+          if (!error) {
+            await localDbService.runQuery(
+              `UPDATE insulin_extra_doses SET sync_status = 'synced' WHERE id = ?`,
+              [ed.id]
+            );
+            syncedCount++;
+          } else {
+            console.error(`[SYNC] Failed to sync extra dose ${ed.id}:`, error);
+          }
+        }
+      }
+
+      try {
+        const { insulinService } = await import("@/features/insulin/services/insulinService");
+        await insulinService.syncPendingTrackingData();
+      } catch (trackSyncErr) {
+        console.warn("[SYNC] Tracking pending queue sync notice:", trackSyncErr);
       }
 
       // 3. Sync Weight Entries

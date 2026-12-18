@@ -94,7 +94,11 @@ const AlertDialogCancel = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <AlertDialogPrimitive.Cancel
     ref={ref}
-    className={cn(buttonVariants({ variant: "outline" }), "mt-2 sm:mt-0", className)}
+    className={cn(
+      buttonVariants({ variant: "outline" }),
+      "mt-2 sm:mt-0 rounded-xl border border-border/70 bg-muted/60 hover:bg-muted text-muted-foreground hover:text-foreground transition-colors",
+      className
+    )}
     {...props}
   />
 ));

@@ -133,7 +133,12 @@ export function WeightDialog({
             <Textarea id="notes" rows={2} placeholder="Optional notes" {...form.register("notes")} />
           </div>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => onOpenChange(false)}
+              className="rounded-xl border border-border/70 bg-muted/60 hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
+            >
               Cancel
             </Button>
             <Button type="submit" disabled={saving}>
